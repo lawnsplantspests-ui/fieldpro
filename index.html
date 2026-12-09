@@ -1330,9 +1330,9 @@ function renderCustomerDetail(el) {
     { label:'Turf', val:c.SqFt_Lawn||c.turfSqft, unit:'sq ft' },
     { label:'Beds', val:c.SqFt_PHC||c.bedsSqft, unit:'sq ft' },
     { label:'Perimeter', val:c.SqFt_Pest||c.perimeterLf, unit:'lin ft' },
-    { label:'Trees/Shrubs', val:c.treeShrubCount, unit:'count' },
+    { label:'Trees/Shrubs', val:custTrees(c), unit:'count' },
     { label:'Pond/Aquatic', val:c.SqFt_Aquatic||c.pondArea, unit:'sq ft' },
-    { label:'Bare Ground', val:c.bareGroundSqft, unit:'sq ft' },
+    { label:'Bare Ground', val:custBare(c), unit:'sq ft' },
   ];
 
   el.innerHTML = `
@@ -6148,7 +6148,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-11-26-b';
+var APP_BUILD = '2026-12-09-a';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
@@ -7417,6 +7417,11 @@ function closeModal() {
   document.getElementById('modal-container').innerHTML = '';
 }
 
+// Trees and bare ground: the Customers tab columns are TreeShrubCount and SqFt_BareGround (added Dec 2026);
+// older copies on a phone may still hold treeShrubCount / bareGroundSqft.
+function custTrees(c) { const v = c && (c.TreeShrubCount ?? c.treeShrubCount); return v == null ? '' : String(v); }
+function custBare(c) { const v = c && (c.SqFt_BareGround ?? c.bareGroundSqft); return v == null ? '' : String(v); }
+
 // ── Customer Form ──
 function showCustomerForm(editId) {
   const c = editId ? STATE.customers.find(x => (x.ID||x.customerId||x.id) === editId) : {};
@@ -7433,7 +7438,7 @@ function showCustomerForm(editId) {
       <div class="input-group"><label>Zip</label><input id="cf-zip" inputmode="numeric" value="${escHtml(c?.Zip||'')}"></div>
       <div></div>
     </div>
-    <div style="${note}">Name, address and the sizes below are saved to your customer list, and property notes with your FieldPro data. Phone, email, trees and bare ground typed here are not saved to the sheet: the next sync puts back what the customer list has.</div>
+    <div style="${note}">Everything here is saved to your customer list (the LPP Log's Customers tab), and property notes with your FieldPro data.</div>
     <div class="grid-2">
       <div class="input-group"><label>Phone</label><input id="cf-phone" value="${escHtml(c?.Phone||c?.phone||'')}"></div>
       <div class="input-group"><label>Email</label><input id="cf-email" value="${escHtml(c?.Email||c?.email||'')}"></div>
@@ -7443,9 +7448,9 @@ function showCustomerForm(editId) {
       <div class="input-group"><label>Turf (sq ft)</label><input type="number" id="cf-lawn" value="${c?.SqFt_Lawn||c?.turfSqft||''}"></div>
       <div class="input-group"><label>Beds / PHC (sq ft)</label><input type="number" id="cf-phc" value="${c?.SqFt_PHC||c?.bedsSqft||''}"></div>
       <div class="input-group"><label>Perimeter / Pest (lin ft)</label><input type="number" id="cf-pest" value="${c?.SqFt_Pest||c?.perimeterLf||''}"></div>
-      <div class="input-group"><label>Trees/Shrubs (count)</label><input type="number" id="cf-trees" value="${c?.treeShrubCount||''}"></div>
+      <div class="input-group"><label>Trees/Shrubs (count)</label><input type="number" id="cf-trees" value="${escHtml(custTrees(c))}"></div>
       <div class="input-group"><label>Pond/Aquatic (sq ft)</label><input type="number" id="cf-aquatic" value="${c?.SqFt_Aquatic||c?.pondArea||''}"></div>
-      <div class="input-group"><label>Bare Ground (sq ft)</label><input type="number" id="cf-bare" value="${c?.bareGroundSqft||''}"></div>
+      <div class="input-group"><label>Bare Ground (sq ft)</label><input type="number" id="cf-bare" value="${escHtml(custBare(c))}"></div>
     </div>
     <div class="input-group"><label>Property Notes</label><textarea id="cf-notes" placeholder="Gate code, dog, special instructions...">${escHtml(isEdit ? custNotes(editId) : '')}</textarea></div>
     <div class="flex-row gap-6" style="justify-content:flex-end">
@@ -7463,11 +7468,13 @@ function saveCustomer(editId) {
   if (!name) { alert('Name is required.'); return; }
   const addr = { address:v('cf-addr'), city:v('cf-city'), state:v('cf-state').toUpperCase(), zip:v('cf-zip') };
   const sq = { lawn:v('cf-lawn'), phc:v('cf-phc'), pest:v('cf-pest'), aq:v('cf-aquatic') };
-  const deviceOnly = { Phone:v('cf-phone'), phone:v('cf-phone'), Email:v('cf-email'), email:v('cf-email'), treeShrubCount:v('cf-trees'), bareGroundSqft:v('cf-bare'), propertyNotes:v('cf-notes') };
+  const contact = { phone:v('cf-phone'), email:v('cf-email'), treeShrubCount:v('cf-trees'), bareGroundSqft:v('cf-bare') };
+  const contactFields = { Phone:contact.phone, phone:contact.phone, Email:contact.email, email:contact.email,
+    TreeShrubCount:contact.treeShrubCount, treeShrubCount:contact.treeShrubCount, SqFt_BareGround:contact.bareGroundSqft, bareGroundSqft:contact.bareGroundSqft, propertyNotes:v('cf-notes') };
   const fields = () => ({
     Name:name, name, Address:addr.address, address:addr.address, City:addr.city, State:addr.state, Zip:addr.zip,
     SqFt_Lawn:sq.lawn, turfSqft:sq.lawn, SqFt_PHC:sq.phc, bedsSqft:sq.phc, SqFt_Pest:sq.pest, perimeterLf:sq.pest, SqFt_Aquatic:sq.aq, pondArea:sq.aq,
-    ...deviceOnly, UpdatedAt:new Date().toISOString(),
+    ...contactFields, UpdatedAt:new Date().toISOString(),
   });
   const btn = document.getElementById('cf-save');
   const busy = on => { if (btn) { btn.disabled = on; btn.textContent = on ? 'Saving…' : 'Save'; } };
@@ -7487,11 +7494,15 @@ function saveCustomer(editId) {
     const oldSq = { lawn:num(old.SqFt_Lawn || old.turfSqft), phc:num(old.SqFt_PHC || old.bedsSqft), pest:num(old.SqFt_Pest || old.perimeterLf), aq:num(old.SqFt_Aquatic || old.pondArea) };
     const addrChanged = Object.keys(addr).some(k => oldAddr[k] !== addr[k]);
     const sqChanged = name !== oldName || Object.keys(sq).some(k => oldSq[k] !== sq[k]);
+    const oldContact = { phone:num(old.Phone || old.phone), email:num(old.Email || old.email), treeShrubCount:num(custTrees(old)), bareGroundSqft:num(custBare(old)) };
+    const contactChanges = {}; Object.keys(contact).forEach(k => { if (oldContact[k] !== contact[k]) contactChanges[k] = contact[k]; });
+    const contactChanged = Object.keys(contactChanges).length > 0;
     if (name !== oldName && !confirm('Changing the name will disconnect "' + oldName + '" from their past LPP Log entries (the log finds customers by name). Change it anyway?')) { busy(false); return; }
-    let savedAddr = false, savedSq = false;
+    let savedAddr = false, savedSq = false, savedContact = false;
     let p = Promise.resolve();
     if (addrChanged) p = p.then(() => lppPost({ action:'updateCustomerAddress', id:String(editId), ...addr })).then(() => { savedAddr = true; });
     if (sqChanged) p = p.then(() => lppPost({ action:'updateCustomer', id:String(editId), name, sqFtLawn:sq.lawn, sqFtPHC:sq.phc, sqFtPest:sq.pest, sqFtAquatic:sq.aq })).then(() => { savedSq = true; });
+    if (contactChanged) p = p.then(() => lppPost({ action:'updateCustomerContact', id:String(editId), ...contactChanges })).then(() => { savedContact = true; });
     p.then(() => {
       Object.assign(old, fields());
       setCustNotes(editId, v('cf-notes'));
@@ -7499,8 +7510,12 @@ function saveCustomer(editId) {
       if (addrChanged) relocate(old);
     }).catch(e => {
       busy(false);
-      if (savedAddr) { Object.assign(old, { Address:addr.address, address:addr.address, City:addr.city, State:addr.state, Zip:addr.zip }); saveState(); renderCurrentPage(); }
-      alert('Could not save everything to the customer list: ' + ((e && e.message) || e) + '\n\n' + (savedAddr ? 'The address WAS saved. The name/sizes were not — try again.' : 'Nothing was changed.') + ' Check your connection and try again.');
+      if (savedAddr) { Object.assign(old, { Address:addr.address, address:addr.address, City:addr.city, State:addr.state, Zip:addr.zip }); }
+      if (savedSq) { Object.assign(old, { Name:name, name, SqFt_Lawn:sq.lawn, turfSqft:sq.lawn, SqFt_PHC:sq.phc, bedsSqft:sq.phc, SqFt_Pest:sq.pest, perimeterLf:sq.pest, SqFt_Aquatic:sq.aq, pondArea:sq.aq }); }
+      if (savedAddr || savedSq) { saveState(); renderCurrentPage(); }
+      const done = [savedAddr && 'the address', savedSq && 'the name and sizes'].filter(Boolean);
+      const notDone = [addrChanged && !savedAddr && 'the address', sqChanged && !savedSq && 'the name/sizes', contactChanged && !savedContact && 'phone/email/trees/bare ground'].filter(Boolean);
+      alert('Could not save everything to the customer list: ' + ((e && e.message) || e) + '\n\n' + (done.length ? done.join(' and ') + ' WAS saved. Not saved: ' + notDone.join(', ') + '.' : 'Nothing was changed.') + ' Check your connection and try again.');
     });
     return;
   }
@@ -7511,11 +7526,12 @@ function saveCustomer(editId) {
   let created = null;
   lppPost({ action:'addCustomer', name, sqFtLawn:sq.lawn, sqFtPHC:sq.phc, sqFtPest:sq.pest, sqFtAquatic:sq.aq })
     .then(r => { created = { ID:String(r.id), id:String(r.id), customerId:String(r.id), ...fields() }; return (addr.address || addr.city || addr.state || addr.zip) ? lppPost({ action:'updateCustomerAddress', id:String(r.id), ...addr }) : null; })
+    .then(() => { const filled = {}; Object.keys(contact).forEach(k => { if (contact[k]) filled[k] = contact[k]; }); return Object.keys(filled).length ? lppPost({ action:'updateCustomerContact', id:created.ID, ...filled }) : null; })
     .then(() => { STATE.customers.push(created); setCustNotes(created.ID, v('cf-notes')); saveState(); closeModal(); renderCurrentPage(); if (addr.address) relocate(created); })
     .catch(e => {
       busy(false);
       if (created) { STATE.customers.push(created); setCustNotes(created.ID, v('cf-notes')); saveState(); closeModal(); renderCurrentPage(); }
-      alert('Could not save to the customer list: ' + ((e && e.message) || e) + (created ? '\n\nThe customer WAS added, but the address was not. Open them and add the address again.' : '\n\nNothing was added. Check your connection and try again.'));
+      alert('Could not save to the customer list: ' + ((e && e.message) || e) + (created ? '\n\nThe customer WAS added, but the address, phone, email, trees or bare ground may not have saved. Open them, check, and save again.' : '\n\nNothing was added. Check your connection and try again.'));
     });
 }
 
