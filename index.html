@@ -461,6 +461,7 @@ a.btn{text-decoration:none}
       <div id="page-logs" class="page"></div>
       <div id="page-equipment" class="page"></div>
       <div id="page-costs" class="page"></div>
+      <div id="page-quote" class="page"></div>
     </main>
   </div>
 </div>
@@ -856,6 +857,7 @@ const NAV_MORE = [
   { key:'equipment', label:'Equipment',  emoji:'🚜' },
   { key:'mixrates',  label:'Mix Rates',  emoji:'💧' },
   { key:'costs',     label:'Costs',      emoji:'💲' },
+  { key:'quote',     label:'Quote',      emoji:'🧾' },
   { key:'soil',      label:'Soil',       emoji:'🧪' },
   { key:'history',   label:'History',    emoji:'📜' },
 ];
@@ -961,6 +963,7 @@ function renderCurrentPage() {
       case 'logs': renderLogs(); break;
       case 'equipment': renderEquipment(); break;
       case 'costs': renderCosts(); break;
+      case 'quote': renderQuote(); break;
     }
     // Render any pending bait station maps
     if (window._pendingBaitMap) {
@@ -5838,6 +5841,164 @@ function costSales(year) {
   return n ? { G, C, items, total, n, from, to, file:r.file, importedAt:r.importedAt } : null;
 }
 
+// ══════════ QUOTE (new-customer price estimates) ══════════
+// Devon, Dec 9 2026: enter lawn sq ft, bed sq ft, perimeter or tree DBH, pick treatments, get a price.
+// These are NEW-customer prices. Current customers are never moved to them (renewals get the yearly raise only).
+// Starting numbers come from 2026 QuickBooks sales; every rate is editable under "Price settings".
+const QUOTE_DEFAULTS = {
+  lawnBase:40, lawnPerK:5, lawnMin:65, lawnRounds:7, lawnProdPerK:1.45,
+  grubSame:true,
+  limeBase:40, limePerK:4, limeMin:70,
+  aosBase:120, aosPerK:18, aosMin:180,
+  nutsedgeBase:40, nutsedgePerK:5, nutsedgeMin:80,
+  pestVisit:70, pestInclLf:250, pestPerExtraLf:0.2, pestVisits:7,
+  mosqVisit:125, mosqVisits:5,
+  tsBase:60, tsPerKBeds:40, tsRounds:4,
+  dbhPerInch:6, dbhMin:85,
+  nestFirst:225, nestExtra:100,
+  bareBase:90, barePerK:15,
+  soilTest:25, prepayPct:5, roundTo:1,
+};
+const QUOTE_LABELS = [
+  ['Lawn rounds', [['lawnBase','Base per round $'],['lawnPerK','Per 1,000 sq ft $'],['lawnMin','Minimum per round $'],['lawnRounds','Rounds in the program'],['lawnProdPerK','Your product cost per 1,000 per round $ (from Costs)']]],
+  ['Lime', [['limeBase','Base $'],['limePerK','Per 1,000 sq ft $'],['limeMin','Minimum $']]],
+  ['Aeration & overseeding', [['aosBase','Base $'],['aosPerK','Per 1,000 sq ft $'],['aosMin','Minimum $']]],
+  ['Nutsedge', [['nutsedgeBase','Base $'],['nutsedgePerK','Per 1,000 sq ft $'],['nutsedgeMin','Minimum $']]],
+  ['Perimeter pest', [['pestVisit','Per visit $'],['pestInclLf','Linear ft included'],['pestPerExtraLf','Per extra linear ft $'],['pestVisits','Visits a year']]],
+  ['Mosquito', [['mosqVisit','Per visit $'],['mosqVisits','Visits a year']]],
+  ['Tree & shrub (beds)', [['tsBase','Base per round $'],['tsPerKBeds','Per 1,000 sq ft of beds $'],['tsRounds','Rounds a year']]],
+  ['Tree injection / systemic (DBH)', [['dbhPerInch','Per inch DBH $'],['dbhMin','Minimum per tree $']]],
+  ['Wasp / hornet nests', [['nestFirst','First nest $'],['nestExtra','Each extra nest $']]],
+  ['Bare ground / right of way', [['bareBase','Base $'],['barePerK','Per 1,000 sq ft $']]],
+  ['Other', [['soilTest','Soil test $'],['prepayPct','Prepay discount %'],['roundTo','Round prices to the nearest $']]],
+];
+let quoteIn = { cid:'', lawn:'', beds:'', lf:'', trees:'', nests:1, pick:{ LAWN:true }, grub:true, showSettings:false };
+
+function quoteRecord(create) {
+  let r = STATE.customerPrograms.find(cp => cp.kind === 'quoteRates');
+  if (!r && create) { r = { id:uid(), kind:'quoteRates', customerId:'_quote', programName:'Quote prices', year:null, rounds:[], cfg:{} }; STATE.customerPrograms.push(r); }
+  return r;
+}
+function quoteCfg() { const r = quoteRecord(false); return Object.assign({}, QUOTE_DEFAULTS, (r && r.cfg) || {}); }
+function quoteRound(v, cfg) { const step = +cfg.roundTo > 0 ? +cfg.roundTo : 1; return Math.round(v / step) * step; }
+function quoteTrees(s) { return String(s || '').split(/[,\s]+/).map(Number).filter(n => n > 0); }
+
+function quoteLines() {
+  const cfg = quoteCfg(), q = quoteIn, k = (+q.lawn || 0) / 1000, bk = (+q.beds || 0) / 1000, lf = +q.lf || 0, out = [], miss = [];
+  const R = v => quoteRound(v, cfg);
+  const add = (label, per, visits, note, prod) => out.push({ label, per:R(per), visits, note:note || '', prod:prod || 0 });
+  const lawnRound = Math.max(+cfg.lawnMin, +cfg.lawnBase + +cfg.lawnPerK * k);
+  if (q.pick.LAWN) {
+    if (!k) miss.push('lawn sq ft');
+    else {
+      const n = +cfg.lawnRounds || 0;
+      add('Lawn program (fertilizer & weed control)', lawnRound, n, `${n} rounds`, +cfg.lawnProdPerK * k);
+      if (q.grub) add('Grub control (applied with the May/June round)', lawnRound, 1, 'billed as its own application', 0);
+    }
+  }
+  if (q.pick.LIME) { if (!k) miss.push('lawn sq ft'); else add('Lime', Math.max(+cfg.limeMin, +cfg.limeBase + +cfg.limePerK * k), 1); }
+  if (q.pick.AOS) { if (!k) miss.push('lawn sq ft'); else add('Core aeration & overseeding', Math.max(+cfg.aosMin, +cfg.aosBase + +cfg.aosPerK * k), 1); }
+  if (q.pick.NUT) { if (!k) miss.push('lawn sq ft'); else add('Nutsedge treatment', Math.max(+cfg.nutsedgeMin, +cfg.nutsedgeBase + +cfg.nutsedgePerK * k), 1); }
+  if (q.pick.SOIL) add('Soil test', +cfg.soilTest, 1);
+  if (q.pick.PEST) {
+    if (!lf) miss.push('perimeter linear ft');
+    else add('Perimeter pest control', +cfg.pestVisit + Math.max(0, lf - +cfg.pestInclLf) * +cfg.pestPerExtraLf, +cfg.pestVisits, `monthly, ${cfg.pestVisits} visits`);
+  }
+  if (q.pick.MOSQ) add('Mosquito control', +cfg.mosqVisit, +cfg.mosqVisits, `${cfg.mosqVisits} visits`);
+  if (q.pick.TS) { if (!bk) miss.push('bed sq ft'); else add('Tree & shrub care', +cfg.tsBase + +cfg.tsPerKBeds * bk, +cfg.tsRounds, `${cfg.tsRounds} rounds`); }
+  if (q.pick.DBH) {
+    const t = quoteTrees(q.trees);
+    if (!t.length) miss.push('tree DBH');
+    else t.forEach((d, i) => add(`Tree injection, tree ${i + 1} (${d}" DBH)`, Math.max(+cfg.dbhMin, +cfg.dbhPerInch * d), 1));
+  }
+  if (q.pick.NEST) { const n = Math.max(1, +q.nests || 1); add(`Wasp / hornet nest${n > 1 ? 's' : ''}`, +cfg.nestFirst + (n - 1) * +cfg.nestExtra, 1, n > 1 ? `${n} nests` : ''); }
+  if (q.pick.BARE) { if (!k) miss.push('area sq ft (uses the lawn box)'); else add('Bare ground / right of way', +cfg.bareBase + +cfg.barePerK * k, 1); }
+  return { lines:out, miss:[...new Set(miss)], cfg };
+}
+
+function quoteSet(field, val) { quoteIn[field] = val; renderQuote(); }
+function quotePick(key) { quoteIn.pick[key] = !quoteIn.pick[key]; renderQuote(); }
+function quoteLoadCustomer(cid) {
+  quoteIn.cid = cid;
+  const c = (STATE.customers || []).find(x => String(x.ID || x.id) === String(cid));
+  if (c) { quoteIn.lawn = c.SqFt_Lawn || c.turfSqft || ''; quoteIn.beds = c.SqFt_PHC || c.bedsSqft || ''; quoteIn.lf = c.SqFt_Pest || c.perimeterLf || ''; }
+  renderQuote();
+}
+function quoteClear() { quoteIn = { cid:'', lawn:'', beds:'', lf:'', trees:'', nests:1, pick:{ LAWN:true }, grub:true, showSettings:quoteIn.showSettings }; renderQuote(); }
+function quoteSaveCfg() {
+  const r = quoteRecord(true), cfg = {};
+  Object.keys(QUOTE_DEFAULTS).forEach(key => { const el = document.getElementById('qs-' + key); if (el && el.value !== '') cfg[key] = +el.value; });
+  r.cfg = cfg; saveState(); alert('Price settings saved.'); renderQuote();
+}
+function quoteResetCfg() {
+  if (!confirm('Put every quote price back to the starting numbers?')) return;
+  const r = quoteRecord(true); r.cfg = {}; saveState(); renderQuote();
+}
+const quoteMoney = v => '$' + (Math.round(v * 100) / 100).toLocaleString('en-US', { minimumFractionDigits:0, maximumFractionDigits:2 });
+
+function quoteText() {
+  const { lines, cfg } = quoteLines(); if (!lines.length) return '';
+  const c = (STATE.customers || []).find(x => String(x.ID || x.id) === String(quoteIn.cid));
+  const first = c ? String(c.Name || c.name || '').split(/\s+/)[0] : '';
+  const total = lines.reduce((s, l) => s + l.per * l.visits, 0), pre = quoteRound(total * (1 - (+cfg.prepayPct || 0) / 100), cfg);
+  const rows = lines.map(l => `- ${l.label}: ${quoteMoney(l.per)}${l.visits > 1 ? ' per application, ' + l.visits + ' applications (' + quoteMoney(l.per * l.visits) + ')' : ''}`);
+  return `${first ? 'Hi ' + first + ',\n\n' : ''}Here's your estimate from Lawns Plants & Pests:\n\n${rows.join('\n')}\n\nSeason total: ${quoteMoney(total)}${+cfg.prepayPct ? `\nPay for the season up front: ${quoteMoney(pre)} (${cfg.prepayPct}% off)` : ''}\n\nQuestions? Call or text 717-379-3248.\nDevon, Lawns Plants & Pests`;
+}
+function quoteCopy() {
+  const body = quoteText(); if (!body) { alert('Pick a treatment and fill in the size first.'); return; }
+  (navigator.clipboard ? navigator.clipboard.writeText(body) : Promise.reject()).then(() => alert('Copied. Paste it into a text or email.')).catch(() => prompt('Copy this estimate:', body));
+}
+
+function renderQuote() {
+  const el = document.getElementById('page-quote'); if (!el) return;
+  const q = quoteIn, { lines, miss, cfg } = quoteLines();
+  const custs = (STATE.customers || []).slice().sort((a, b) => String(a.Name || a.name || '').localeCompare(String(b.Name || b.name || '')));
+  const T = [['LAWN','Lawn program'],['LIME','Lime'],['AOS','Aeration & seed'],['NUT','Nutsedge'],['SOIL','Soil test'],['PEST','Perimeter pest'],['MOSQ','Mosquito'],['TS','Tree & shrub'],['DBH','Tree injection (DBH)'],['NEST','Wasp / hornet nest'],['BARE','Bare ground']];
+  const inp = (id, label, val, ph, field) => `<div class="input-group"><label>${label}</label><input type="number" inputmode="decimal" id="${id}" value="${escHtml(String(val ?? ''))}" placeholder="${ph}" onchange="quoteSet('${field}', this.value)"></div>`;
+  const total = lines.reduce((s, l) => s + l.per * l.visits, 0), pre = quoteRound(total * (1 - (+cfg.prepayPct || 0) / 100), cfg);
+  const lawn = lines.find(l => l.prod > 0);
+  const lawnNote = lawn ? (() => { const pct = Math.round(lawn.prod / lawn.per * 100); return `<p style="font-size:12px;color:${pct > 25 ? 'var(--warn)' : 'var(--text-dim)'};margin-top:8px">Lawn product runs about ${quoteMoney(lawn.prod)} a round, ${pct}% of the round price${pct > 25 ? ' (over your 25% target)' : ''}.</p>`; })() : '';
+  const TD = 'padding:6px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap', TDL = 'padding:6px;border-bottom:1px solid var(--border);text-align:left';
+  const table = lines.length ? `<table style="width:100%;border-collapse:collapse;font-size:13px">
+      <tr><th style="${TDL}">Service</th><th style="${TD}">Each</th><th style="${TD}">Times</th><th style="${TD}">Year</th></tr>
+      ${lines.map(l => `<tr><td style="${TDL}">${escHtml(l.label)}${l.note ? `<div style="font-size:11px;color:var(--text-muted)">${escHtml(l.note)}</div>` : ''}</td><td style="${TD}">${quoteMoney(l.per)}</td><td style="${TD}">${l.visits}</td><td style="${TD}">${quoteMoney(l.per * l.visits)}</td></tr>`).join('')}
+      <tr><td style="${TDL};font-weight:700">Season total</td><td></td><td></td><td style="${TD};font-weight:700">${quoteMoney(total)}</td></tr>
+      ${+cfg.prepayPct ? `<tr><td style="${TDL}">Prepay (${cfg.prepayPct}% off)</td><td></td><td></td><td style="${TD}">${quoteMoney(pre)}</td></tr>` : ''}
+    </table>${lawnNote}` : `<p style="color:var(--text-dim)">Pick a treatment below.</p>`;
+  const settings = q.showSettings ? `<div class="card"><h3 style="margin-top:0">Price settings</h3>
+      <p style="font-size:12px;color:var(--text-dim)">Starting numbers come from your 2026 QuickBooks sales. Price = base + (per 1,000 × size), never under the minimum. Change any number and tap Save.</p>
+      ${QUOTE_LABELS.map(([g, fs]) => `<div style="font-weight:600;margin:10px 0 4px">${g}</div><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:6px">${fs.map(([key, lab]) => `<div class="input-group"><label style="font-size:11px">${lab}</label><input type="number" step="any" id="qs-${key}" value="${cfg[key]}"></div>`).join('')}</div>`).join('')}
+      <div style="display:flex;gap:8px;margin-top:12px"><button class="btn primary sm" onclick="quoteSaveCfg()">Save prices</button><button class="btn sm" onclick="quoteResetCfg()">Back to starting numbers</button></div></div>` : '';
+  el.innerHTML = `
+    <h1>Quote</h1>
+    <p style="font-size:13px;color:var(--text-dim);margin-bottom:12px">Price estimate for a new customer. Current customers keep their own prices.</p>
+    <div class="card">
+      <div class="input-group"><label>Customer (optional, fills in the sizes)</label>
+        <select onchange="quoteLoadCustomer(this.value)"><option value="">New / not in FieldPro</option>${custs.map(c => { const id = String(c.ID || c.id); return `<option value="${escHtml(id)}" ${id === String(q.cid) ? 'selected' : ''}>${escHtml(c.Name || c.name || id)}</option>`; }).join('')}</select></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px">
+        ${inp('q-lawn', 'Lawn (sq ft)', q.lawn, 'e.g. 10000', 'lawn')}
+        ${inp('q-beds', 'Beds / shrubs (sq ft)', q.beds, 'e.g. 800', 'beds')}
+        ${inp('q-lf', 'Perimeter (linear ft)', q.lf, 'e.g. 200', 'lf')}
+        <div class="input-group"><label>Tree DBH (inches, comma between trees)</label><input type="text" id="q-trees" value="${escHtml(q.trees)}" placeholder="e.g. 12, 18" onchange="quoteSet('trees', this.value)"></div>
+        ${q.pick.NEST ? inp('q-nests', 'Number of nests', q.nests, '1', 'nests') : ''}
+      </div>
+      <div style="font-weight:600;margin:12px 0 6px">Treatments</div>
+      <div class="filter-pills">${T.map(([key, lab]) => `<button class="${q.pick[key] ? 'active' : ''}" onclick="quotePick('${key}')">${lab}</button>`).join('')}</div>
+      ${q.pick.LAWN ? `<label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-top:4px"><input type="checkbox" ${q.grub ? 'checked' : ''} onchange="quoteSet('grub', this.checked)"> Add grub control to the lawn program</label>` : ''}
+    </div>
+    <div class="card">
+      ${miss.length ? `<p style="color:var(--warn);font-size:13px">Fill in: ${escHtml(miss.join(', '))}</p>` : ''}
+      ${table}
+      <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+        <button class="btn primary sm" onclick="quoteCopy()">Copy estimate for the customer</button>
+        <button class="btn sm" onclick="quoteClear()">Clear</button>
+        <button class="btn sm" onclick="quoteIn.showSettings=!quoteIn.showSettings;renderQuote()">${q.showSettings ? 'Hide' : 'Price settings'}</button>
+      </div>
+      <p style="font-size:11px;color:var(--text-muted);margin-top:8px">An estimate, not a bill. Treatments follow the product label for the site and target.</p>
+    </div>
+    ${settings}`;
+}
+
 function renderCosts() {
   const el = document.getElementById('page-costs'); if (!el) return;
   if (!TREATLOG.fetchedAt && !treatLogLoading && apiLoaded) refreshTreatLog();
@@ -6148,7 +6309,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-09-a';
+var APP_BUILD = '2026-12-09-b';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
