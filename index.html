@@ -5846,7 +5846,7 @@ function costSales(year) {
 // These are NEW-customer prices. Current customers are never moved to them (renewals get the yearly raise only).
 // Starting numbers come from 2026 QuickBooks sales; every rate is editable under "Price settings".
 const QUOTE_DEFAULTS = {
-  lawnBase:40, lawnPerK:5, lawnMin:65, lawnRounds:7, lawnProdPerK:1.45,
+  lawnBase:40, lawnPerK:5, lawnMin:70, lawnRounds:7, lawnProdPerK:1.45,
   grubSame:true,
   limeBase:40, limePerK:4, limeMin:70,
   aosBase:120, aosPerK:18, aosMin:180,
@@ -5879,7 +5879,11 @@ function quoteRecord(create) {
   if (!r && create) { r = { id:uid(), kind:'quoteRates', customerId:'_quote', programName:'Quote prices', year:null, rounds:[], cfg:{} }; STATE.customerPrograms.push(r); }
   return r;
 }
-function quoteCfg() { const r = quoteRecord(false); return Object.assign({}, QUOTE_DEFAULTS, (r && r.cfg) || {}); }
+function quoteCfg() {
+  const r = quoteRecord(false), cfg = Object.assign({}, QUOTE_DEFAULTS, (r && r.cfg) || {});
+  if (+cfg.lawnMin === 65) cfg.lawnMin = 70; // Dec 9 2026: lawn minimum raised from the old $65 starting number
+  return cfg;
+}
 function quoteRound(v, cfg) { const step = +cfg.roundTo > 0 ? +cfg.roundTo : 1; return Math.round(v / step) * step; }
 function quoteTrees(s) { return String(s || '').split(/[,\s]+/).map(Number).filter(n => n > 0); }
 
@@ -6309,7 +6313,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-09-b';
+var APP_BUILD = '2026-12-09-c';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
