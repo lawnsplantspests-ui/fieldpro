@@ -635,8 +635,9 @@ const DEFAULT_PROGRAMS = [
 // ══════════ UTILITIES ══════════
 const uid = () => Math.random().toString(36).slice(2,9) + Date.now().toString(36);
 const todayStr = () => new Date().toISOString().split('T')[0];
-const currentYear = new Date().getFullYear();
-const windowToDate = (mmdd) => currentYear + '-' + mmdd;
+// The year is read fresh each time: the home-screen app can stay open across New Year's.
+const thisYearNow = () => new Date().getFullYear();
+const windowToDate = (mmdd) => thisYearNow() + '-' + mmdd;
 const isOverdue = (wEnd) => todayStr() > windowToDate(wEnd);
 const isDue = (wStart, wEnd) => { const t = todayStr(); return t >= windowToDate(wStart) && t <= windowToDate(wEnd); };
 const isUpcoming = (wStart) => todayStr() < windowToDate(wStart);
@@ -1033,6 +1034,7 @@ function getWorkboardItems() {
   STATE.customerPrograms.forEach(cp => {
     const cust = STATE.customers.find(c => c.id === cp.customerId || c.ID === cp.customerId);
     if (!cust || isInactive(cp.customerId)) return;
+    if (cp.year && Number(cp.year) !== thisYearNow()) return;   // last year's enrollment: its open rounds are not due again
     cp.rounds.forEach((r, idx) => {
       if (r.status === 'completed' || r.status === 'skipped') return;
       const due = isDue(r.windowStart, r.windowEnd);
@@ -1474,7 +1476,7 @@ function assignProgram(customerId, programId) {
   const prog = STATE.programs.find(p => p.id === programId);
   if (!prog) return;
   STATE.customerPrograms.push({
-    id: uid(), customerId, programId, programName: prog.name, year: currentYear,
+    id: uid(), customerId, programId, programName: prog.name, year: thisYearNow(),
     rounds: prog.rounds.map(r => ({...r, status:'pending', completedDate:null}))
   });
   saveState();
@@ -6313,7 +6315,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-09-c';
+var APP_BUILD = '2026-12-20-a';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
@@ -9275,7 +9277,7 @@ function showPondReport(pondId) {
   showModal('Generate Report — ' + escHtml(p.name), `
     <p style="font-size:13px;color:var(--text-dim);margin-bottom:14px">Choose date range for the report:</p>
     <div class="grid-2">
-      <div class="input-group"><label>Start Date</label><input type="date" id="rpt-start" value="${currentYear}-01-01"></div>
+      <div class="input-group"><label>Start Date</label><input type="date" id="rpt-start" value="${thisYearNow()}-01-01"></div>
       <div class="input-group"><label>End Date</label><input type="date" id="rpt-end" value="${todayStr()}"></div>
     </div>
     <div class="flex-row gap-6" style="justify-content:flex-end">
