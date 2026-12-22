@@ -1659,7 +1659,7 @@ const MIX_RATES = [
  {ty:'fert',n:'Lebanon Pro High Bio Winterizer 24-0-5',ai:'Fertilizer only (24-0-5)',epa:'—',t:'Fertility (Rd 7)',g:'3 lbs / 1000',notes:'Granular — record bags used. Bag: 24% N, 9.6% slowly available (PCU). 3 lb = 0.72 total / 0.43 readily available N per 1000: legal. Dec 15 to Mar 1: 2 lb max (0.48 N).'},
  {ty:'fert',n:'SV 12-0-0 Regain + Prodiamine',ai:'Prodiamine 0.42%',epa:'60063-43-41124',t:'Annual grasses (pre-em)',g:'4 lbs / 1000',notes:'Pre-emergent crabgrass + fertilizer.'},
  {ty:'fert',n:'SV 15-0-3 + Dimension',ai:'Dithiopyr 0.15%',epa:'62719-504-41124',t:'Annual grasses (pre-em)',g:'4 lbs / 1000',notes:'Pre-emergent + fertilizer.'},
- {ty:'fert',n:'SV 15-0-3 Protego',ai:'Imidacloprid + Lambda-Cyhalothrin',epa:'Per bag label',t:'White grubs',g:'4 lbs / 1000',notes:'Water in within 24–48 hrs.',warn:1},
+ {ty:'fert',n:'SV 15-0-3 Protego',ai:'Imidacloprid + Lambda-Cyhalothrin',epa:'228-610-41124',t:'White grubs',g:'4 lbs / 1000',notes:'Label: water in within 24 hrs, no mowing until watered in. The weed spray label says no irrigation for 24 hrs, so if both go down, water right at the 24-hour mark.',warn:1},
  // Adjuvants / Lime / Pond
  {ty:'adj',n:'MSO Mineral Seed Oil',ai:'Methylated Seed Oil 85%+',epa:'—',t:'Herbicide penetration',b:'~1 oz / 4 gal (0.25% v/v)',notes:'Required with Pylex, Tenacity, Triclopyr. Do not use alone.'},
  {ty:'adj',n:'Sticker Gulfstream',ai:'Silicone spreader-sticker',epa:'—',t:'Improves spray coverage',s:'4–16 oz / 100 gal tank',sl:'tank add',notes:'Add to tank with herbicide or fungicide for better adhesion.'},
@@ -6315,7 +6315,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-22-a';
+var APP_BUILD = '2026-12-22-b';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
