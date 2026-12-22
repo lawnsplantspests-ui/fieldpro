@@ -5349,23 +5349,8 @@ function smsWhen(date) {
   if (date === addDays(today, 1)) return 'tomorrow ' + dayName + ' ' + md;
   return dayName + ' ' + md;
 }
-// Optional prep lines (Dec 22 2026), picked by the work at the stop; off until switched on in the Texts window.
-// Weed work: leave the grass long, so the weeds can be seen and have leaf to spray (Devon). Not when seeding is in the visit.
-// The link goes only on treatments the page covers.
-const SMS_PREP_WEEDS = ['2A', '2B', '3', '4', '5B', '5C', '6'];
-const SMS_PREP_PAGE = SMS_PREP_WEEDS.concat(['5A', 'PEST', 'MOSQ']);
-const SMS_PREP_URL = 'https://lawnsplantspests.com/before-and-after-your-visit';
-function smsPrep(c, codes) {
-  const has = list => codes.some(x => list.includes(String(x))), out = [];
-  if (has(SMS_PREP_WEEDS) && !codes.includes('SEED')) out.push("Please don't mow before I come. The weeds are easier to see and treat when the grass is long.");
-  if (smsName(c)) out.push('Please have the gate unlocked and pets inside.');   // homes only: business names greet as "there"
-  const link = has(SMS_PREP_PAGE) ? 'What to do before and after: ' + SMS_PREP_URL : '';
-  return [out.join(' '), link].filter(Boolean).join('\n\n');
-}
 function smsBody(c, codes, date) {
-  let t = getPlanCfg().smsTemplate || SMS_DEFAULT;
-  const prep = getPlanCfg().smsPrep ? smsPrep(c, codes) : '';
-  if (prep) { const i = t.search(/\s*Any questions/i); t = i > 0 ? t.slice(0, i) + '\n\n' + prep + '\n\n' + t.slice(i).trim() : t + '\n\n' + prep; }
+  const t = getPlanCfg().smsTemplate || SMS_DEFAULT;
   return t.replace(/\{name\}/g, smsName(c) || 'there').replace(/\{service\}/g, smsServicePhrase(codes)).replace(/\{when\}/g, smsWhen(date));
 }
 // Every number in the Phone cell. Devon (Nov 3 2026): a couple's cell can hold both, "7175550123, 7175550188",
@@ -5418,16 +5403,11 @@ function showCallAhead(kind, key) {
   }).join('');
   showModal('Call-ahead texts — ' + smsWhen(src.date), `
     <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">Tap <strong>Text</strong> and your Messages app opens with this written. Read it, then send. Nothing is sent from here. Two numbers on file means two Text buttons, one per person. No number: <strong>Email</strong> opens your mail app, or <strong>Copy</strong> it for a Facebook message.</div>
-    <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:10px;cursor:pointer"><input type="checkbox" ${getPlanCfg().smsPrep ? 'checked' : ''} onchange="smsPrepToggle(this.checked)" style="width:20px;height:20px;flex:none"> Add how to get ready (mowing, gate, pets, web page)</label>
     ${items || '<p style="color:var(--text-dim)">No stops.</p>'}
     <div class="section-label">Message</div>
     <textarea id="sms-tpl" rows="5" style="width:100%;padding:8px 10px;background:var(--bg-input);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-size:13px;font-family:var(--font-body)">${escHtml(tpl)}</textarea>
     <div style="font-size:11px;color:var(--text-muted);margin:4px 0 10px">Use {name}, {service} and {when}.</div>
     <div class="flex-row gap-6" style="justify-content:flex-end"><button class="btn secondary" onclick="closeModal()">Close</button><button class="btn primary" onclick="smsSaveTemplate()">Save message</button></div>`, true);
-}
-function smsPrepToggle(on) {
-  savePlanCfg({ smsPrep:!!on });
-  showCallAhead(smsSrc.kind, smsSrc.key);
 }
 function smsMark(i) {
   const r = smsRows[i]; if (!r) return;
@@ -6335,7 +6315,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-22-c';
+var APP_BUILD = '2026-12-22-d';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
