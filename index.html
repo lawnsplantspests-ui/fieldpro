@@ -121,6 +121,7 @@ main h2{font-size:15px;font-weight:700;margin:16px 0 8px}
 .modal-header h2{font-size:18px;font-weight:800}
 .modal-close{background:none;border:none;color:var(--text-muted);font-size:20px;cursor:pointer}
 
+.vt-area{width:100%;padding:8px 10px;background:var(--bg-input);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-size:16px;font-family:var(--font-body)}
 /* PROGRESS BAR */
 .progress-bar{background:var(--bg-input);border-radius:6px;height:8px;overflow:hidden;margin-bottom:16px}
 .progress-bar .fill{background:var(--accent);height:100%;border-radius:6px;transition:width .3s}
@@ -446,6 +447,7 @@ a.btn{text-decoration:none}
       <div id="page-workboard" class="page"></div>
       <div id="page-schedule" class="page"></div>
       <div id="page-offers" class="page"></div>
+      <div id="page-reviews" class="page"></div>
       <div id="page-planner" class="page"></div>
       <div id="page-routes" class="page"></div>
       <div id="page-customers" class="page"></div>
@@ -851,6 +853,7 @@ const NAV_ITEMS = [
 // Secondary — still reachable, just out of the way
 const NAV_MORE = [
   { key:'offers',    label:'Offers',     emoji:'🎯' },
+  { key:'reviews',   label:'Reviews',    emoji:'⭐' },
   { key:'routes',    label:'Routes',     emoji:'🗺️' },
   { key:'programs',  label:'Programs',   emoji:'📑' },
   { key:'ponds',     label:'Ponds',      emoji:'🌊' },
@@ -951,6 +954,7 @@ function renderCurrentPage() {
       case 'schedule': renderSchedule(); break;
       case 'planner': renderPlanner(); break;
       case 'offers': renderOffers(); break;
+      case 'reviews': renderReviews(); break;
       case 'routes': renderRoutes(); break;
       case 'customers': renderCustomers(); break;
       case 'programs': renderPrograms(); break;
@@ -1358,6 +1362,7 @@ function renderCustomerDetail(el) {
       </div>
       <div class="flex-row gap-6">
         ${isInactive(cid) ? '' : `<button class="btn primary sm" onclick="showScheduleWork('${cid}')">📅 Schedule work</button>`}
+        <button class="btn secondary sm" onclick="vtOpen('${cid}')">💬 Text</button>
         <button class="btn secondary sm" onclick="showLocationEditor('${cid}')">📍 Location</button>
         <button class="btn secondary sm" onclick="recOpen(${escHtml(JSON.stringify(name)).replace(/"/g, '&quot;')})">📄 Treatment record</button>
         <button class="btn secondary sm" onclick="showCustomerForm('${cid}')">Edit</button>
@@ -3321,6 +3326,7 @@ function renderRouteDetail(el) {
         <div class="flex-row gap-6 stop-btns" style="flex-shrink:0;flex-wrap:wrap;justify-content:flex-end">
           ${(s.status !== 'completed' ? (s.items || [{ code:s.code }]).filter(it => it.code && loggableCode(it.code)) : stopUnlogged(rt, s)).map(it => lppLogBtn(s.customerName, it.code, (s.items && s.items.length > 1) ? 'Log ' + codeShort(it.code).toLowerCase() : 'Log')).join('')}
           ${s.status !== 'completed' ? callStopBtn(s) + smsStopBtn(rt.id, i, s) : ''}
+          ${vtStopBtn(rt.id, i, s)}
           <button class="btn ghost sm" onclick="schedToggleBare('${s.customerId}')" title="${bareOf(s.customerId) ? 'Clear the bare spots note' : 'Mark bare spots / drought damage'}">🟫 Bare spots${bareOf(s.customerId) ? ' ✓' : ''}</button>
           ${s.status !== 'completed' ? `<button class="btn success sm" onclick="completeRouteStop('${rt.id}',${i})">✓ Done</button>` : `<button class="btn ghost sm" onclick="undoRouteStop('${rt.id}',${i})">Undo</button>`}
           ${s.status !== 'completed' && appleMapsUrl(s) ? `<a class="btn ghost sm" href="${escHtml(appleMapsUrl(s))}" target="_blank" rel="noopener" title="Apple Maps directions">🚗 Directions</a>` : ''}
@@ -5481,6 +5487,133 @@ function callStopBtn(s) {
 }
 const smsStopBtn = (rid, i, s) => `<button class="btn ghost sm" onclick="smsTapStop('${rid}',${i})" title="Text a call-ahead message">${s.textSent ? '✓ ' : ''}💬 Text</button>`;
 
+// ══════════ VISIT TEXTS + REVIEW ASKS ══════════
+// On my way / all done / review ask, from a customer's page or a route stop. Same rule as the call-ahead texts: the
+// phone's Messages app opens with it written and Devon sends it. Nothing is sent from FieldPro. (Built Dec 24 2026.)
+const REVIEW_LINK = 'https://g.page/r/CU6D7DdjSKmQEBM/review';
+const VT = {
+  otw:   { label:'On my way',  cfg:'txtOtw',    use:'{name}, {service} and {min}', tpl:"Hey {name}!\n\nI'm on my way over for your {service}. I should be there in about {min} minutes." },
+  done:  { label:'All done',   cfg:'txtDone',   use:'{name} and {service}', tpl:'Hey {name}!\n\nYour {service} is done. Any questions let me know.' },
+  review:{ label:'Review ask', cfg:'txtReview', use:'{name} and {link}', tpl:"Hi {name}, it's Devon from Lawns Plants & Pests. Thanks for having me out this past year. If you have a minute, a Google review helps me a lot: {link}" },
+};
+const vtTpl = kind => getPlanCfg()[VT[kind].cfg] || VT[kind].tpl;
+let vt = null;   // the open text menu: { cid, kind, min, rid, i }
+const vtStop = () => { const rt = vt && vt.rid && STATE.routes.find(r => r.id === vt.rid); return (rt && rt.stops[vt.i]) || null; };
+function vtLogs(c) { const k = nameKey(c && (c.Name || c.name)); return k ? Object.values(TREATLOG.tabs || {}).flat().filter(e => e.k === k) : []; }
+// what the visit is: the route stop's work, or today's entries in the LPP Log, or just "service visit"
+function vtCodes(c) {
+  const s = vtStop();
+  if (s) { const a = (s.items || [{ code:s.code }]).map(x => x.code).filter(Boolean); if (a.length) return a; }
+  const t = schedToday(), a = vtLogs(c).filter(e => e.d === t).map(e => svcCode(e.s) || (/mosquito/i.test(e.s) ? 'MOSQ' : /aerat|seed/i.test(e.s) ? 'SEED' : 'JOB'));
+  return a.length ? [...new Set(a)] : ['JOB'];
+}
+function vtBody(c, kind) {
+  return vtTpl(kind).replace(/\{name\}/g, () => smsName(c) || 'there').replace(/\{service\}/g, () => smsServicePhrase(vtCodes(c)))
+    .replace(/\{min\}/g, String((vt && vt.min) || 20)).replace(/\{link\}/g, REVIEW_LINK);
+}
+function vtOpen(cid, kind, rid, i) { vt = { cid:String(cid), kind:kind || 'otw', min:20, rid:rid || null, i:i == null ? null : i }; vtShow(); }
+function vtShow() {
+  const c = vt && custById(vt.cid); if (!c) { alert('Customer not found.'); return; }
+  const phones = smsPhones(c), mails = smsEmails(c), rv = reviewOf(vt.cid);
+  const kinds = vt.rid ? ['otw', 'done'] : ['otw', 'done', 'review'];
+  showModal('Text ' + escHtml(c.Name || c.name), `
+    <div class="filter-pills">${kinds.map(k => `<button class="${vt.kind === k ? 'active' : ''}" onclick="vt.kind='${k}';vtShow()">${VT[k].label}</button>`).join('')}</div>
+    ${vt.kind === 'otw' ? `<div class="filter-pills">${[10, 15, 20, 30, 45, 60].map(m => `<button class="${vt.min === m ? 'active' : ''}" onclick="vt.min=${m};vtShow()">${m} min</button>`).join('')}</div>` : ''}
+    ${vt.kind === 'review' && rv ? `<div style="font-size:12px;color:var(--warn);margin-bottom:8px">${escHtml(reviewText(rv))}</div>` : ''}
+    <textarea id="vt-body" rows="6" class="vt-area">${escHtml(vtBody(c, vt.kind))}</textarea>
+    <div style="font-size:11px;color:var(--text-muted);margin:4px 0 10px">Change anything you like, then tap a button. Your Messages app opens with it written and you send it from there.</div>
+    <div class="flex-row gap-6" style="flex-wrap:wrap">
+      ${phones.map((p, n) => `<button class="btn primary" onclick="vtSend(${n})">💬 ${phones.length > 1 ? escHtml(fmtPhone(p)) : 'Text'}</button>`).join('')}
+      ${!phones.length && mails.length ? '<button class="btn primary" onclick="vtSend(-1)">✉️ Email</button>' : ''}
+      ${!phones.length && !mails.length ? '<span class="badge" style="background:var(--bg-input);color:var(--text-muted)">No phone or email</span>' : ''}
+      <button class="btn secondary" onclick="vtCopy()">Copy</button></div>
+    <details style="margin-top:14px"><summary style="font-size:12px;color:var(--text-dim);cursor:pointer">Change my usual wording</summary>${vtTplBox(vt.kind)}</details>`);
+}
+const vtTplBox = kind => `<textarea id="vt-tpl" rows="5" class="vt-area" style="margin-top:8px">${escHtml(vtTpl(kind))}</textarea>
+  <div class="flex-between" style="gap:8px;margin-top:6px"><span style="font-size:11px;color:var(--text-muted)">Use ${VT[kind].use}.</span><button class="btn secondary sm" onclick="vtSaveTpl('${kind}')">Save wording</button></div>`;
+function vtSaveTpl(kind) {
+  const t = ((document.getElementById('vt-tpl') || {}).value || '').trim();
+  if (kind === 'review' && t && !t.includes('{link}')) { alert('Keep {link} in the message, or the review link will be missing.'); return; }
+  savePlanCfg({ [VT[kind].cfg]:t || VT[kind].tpl });
+  if (vt && document.getElementById('vt-body')) vtShow(); else renderCurrentPage();
+}
+function vtMark() {
+  const s = vtStop(), t = schedToday();
+  if (vt.kind === 'review') { reviewSet(vt.cid, 'asked'); return; }
+  if (s) { s[vt.kind === 'otw' ? 'otwSent' : 'doneSent'] = t; saveState(); renderCurrentPage(); }
+}
+function vtSend(n) {
+  const c = vt && custById(vt.cid), body = (document.getElementById('vt-body') || {}).value || ''; if (!c || !body.trim()) return;
+  if (vt.kind === 'review' && !reviewHourOk()) return;
+  const href = n < 0 ? 'mailto:' + smsEmails(c).join(',') + '?subject=' + encodeURIComponent('Lawns Plants & Pests') + '&body=' + encodeURIComponent(body) : smsHref(smsPhones(c)[n], body);
+  vtMark();
+  if (smsPhones(c).length < 2) closeModal();   // two numbers: stays open for the other person
+  vtGo(href);
+}
+function vtGo(href) { window.location.href = href; }
+function vtCopy() {
+  const body = (document.getElementById('vt-body') || {}).value || '';
+  (navigator.clipboard ? navigator.clipboard.writeText(body) : Promise.reject()).then(() => alert('Copied.')).catch(() => prompt('Copy this message:', body));
+}
+const vtStopBtn = (rid, i, s) => s.status === 'completed'
+  ? `<button class="btn ghost sm" onclick="vtOpen('${s.customerId}','done','${rid}',${i})" title="Text that the work is done">${s.doneSent ? '✓ ' : ''}💬 All done</button>`
+  : `<button class="btn ghost sm" onclick="vtOpen('${s.customerId}','otw','${rid}',${i})" title="Text that you are on the way">${s.otwSent ? '✓ ' : ''}🚙 On my way</button>`;
+
+// Who to ask for a Google review: everyone with a visit in the LPP Log in the last 12 months. Ask everyone, not only the
+// happy ones, and never offer anything for it (Google's rules). Kept on the customer's plan record as
+// review:{state:'asked'|'left'|'skip', date}; 'asked' comes back after a year.
+let revTab = 'ask', revAll = false;
+function reviewOf(cid) { const r = (getPlan(String(cid)) || {}).review; return r && r.state ? r : null; }
+const reviewText = r => r.state === 'asked' ? 'Asked ' + fmtDateFull(r.date) : r.state === 'left' ? 'Already left a review' : "Marked don't ask";
+function reviewSet(cid, state) { editPlan(String(cid), p => { if (state) p.review = { state, date:schedToday() }; else delete p.review; }); }
+function reviewHourOk() {
+  const d = new Date(), h = d.getHours();
+  return (d.getDay() !== 0 && h >= 9 && h < 19) || confirm('Review asks go out Monday to Saturday, 9 AM to 7 PM. Open the message anyway?');
+}
+function reviewLists() {
+  const today = schedToday(), last = {}, L = { ask:[], biz:[], none:[], asked:[], off:[] }, byPhone = {};
+  Object.values(TREATLOG.tabs || {}).flat().forEach(e => { const g = daysBetween(e.d, today); if (g >= 0 && g <= 365 && (!last[e.k] || e.d > last[e.k].d)) last[e.k] = e; });
+  const rows = STATE.customers.map(c => ({ c, cid:custIdStr(c), e:last[nameKey(c.Name || c.name)], rv:reviewOf(custIdStr(c)), ph:smsPhone(c), also:[] }));
+  // one ask per phone: a household or a landscaper with several entries is asked once
+  rows.filter(r => r.ph && r.rv).forEach(r => { byPhone[r.ph] = byPhone[r.ph] || r; });
+  rows.sort((a, b) => ((b.e && b.e.d) || '').localeCompare((a.e && a.e.d) || '') || String(a.c.Name || '').localeCompare(String(b.c.Name || '')));
+  rows.forEach(r => {
+    const old = r.rv && r.rv.state === 'asked' && daysBetween(r.rv.date, today) > 365;
+    if (r.rv && !old) { L[r.rv.state === 'asked' ? 'asked' : 'off'].push(r); return; }
+    if (!r.e || isInactive(r.cid) || /^(bees|aquatics)$/i.test(String(r.c.Name || '').trim())) return;
+    if (r.ph) { const o = byPhone[r.ph]; if (o && o !== r) { const s = o.rv && o.rv.state === 'asked' && daysBetween(o.rv.date, today) > 365; if (!s || o.listed) { o.also.push(r.c.Name || r.c.name); return; } } byPhone[r.ph] = r; r.listed = true; }
+    L[SMS_BUSINESS.test(r.c.Name || r.c.name || '') ? 'biz' : (r.ph || smsEmails(r.c).length) ? 'ask' : 'none'].push(r);
+  });
+  L.asked.sort((a, b) => b.rv.date.localeCompare(a.rv.date));
+  return L;
+}
+function renderReviews() {
+  const el = document.getElementById('page-reviews'); if (!el) return;
+  if (!TREATLOG.fetchedAt && !treatLogLoading && !treatLogError) { refreshTreatLog(); }
+  const L = reviewLists(), list = L[revTab] || [], tabs = [['ask', 'To ask'], ['biz', 'Businesses'], ['none', 'No phone'], ['asked', 'Asked'], ['off', 'Left one / skip']];
+  const note = { ask:'Households you visited in the last 12 months, latest visit first. One ask per phone number.', biz:'Business accounts. Your call on these.', none:'Nothing on file to text or email. Ask in person.', asked:'They come back to the list a year after you asked.', off:"Already left a review, or marked don't ask." }[revTab];
+  const card = r => `<div class="card" style="padding:10px 12px;margin-bottom:6px"><div class="flex-between" style="gap:8px;flex-wrap:wrap">
+      <div style="min-width:0"><div style="font-weight:700;font-size:14px">${escHtml(r.c.Name || r.c.name)}</div>
+        <div style="font-size:12px;color:var(--text-dim)">${escHtml([r.c.City, r.e ? shortSvc(r.e.s) + ' ' + fmtDateFull(r.e.d) : ''].filter(Boolean).join(' · '))}</div>
+        ${r.also.length ? `<div style="font-size:11px;color:var(--text-muted)">Same phone: ${escHtml([...new Set(r.also)].join(', '))}</div>` : ''}
+        ${r.rv ? `<div style="font-size:11px;color:var(--accent)">${escHtml(reviewText(r.rv))}</div>` : ''}</div>
+      <div class="flex-row gap-6" style="flex-wrap:wrap;justify-content:flex-end">
+        ${revTab === 'asked' || revTab === 'off' ? '' : `<button class="btn primary sm" onclick="vtOpen('${r.cid}','review')">💬 Ask</button>`}
+        ${revTab === 'none' ? `<button class="btn ghost sm" onclick="reviewSet('${r.cid}','asked')">Asked</button>` : ''}
+        ${revTab === 'off' ? '' : `<button class="btn success sm" onclick="reviewSet('${r.cid}','left')">Left one</button>`}
+        ${revTab === 'asked' || revTab === 'off' ? `<button class="btn ghost sm" onclick="reviewSet('${r.cid}',null)">Undo</button>` : `<button class="btn ghost sm" onclick="reviewSet('${r.cid}','skip')">Don't ask</button>`}
+      </div></div></div>`;
+  el.innerHTML = `<h1>Review asks</h1>
+    <p style="font-size:13px;color:var(--text-dim);margin-bottom:12px">Tap <strong>Ask</strong> to open a text with your Google review link. Ask everyone, and never offer anything for a review. Mark family <strong>Don't ask</strong>, since Google doesn't allow their reviews.</p>
+    <div class="filter-pills">${tabs.map(([k, l]) => `<button class="${revTab === k ? 'active' : ''}" onclick="revTab='${k}';revAll=false;renderReviews()">${l} <span style="opacity:.7;font-size:9px">${L[k].length}</span></button>`).join('')}</div>
+    <div style="font-size:12px;color:var(--text-dim);margin-bottom:8px">${note}</div>
+    ${treatLogError ? `<div class="card" style="color:var(--warn);font-size:13px;margin-bottom:8px">Could not read the LPP Log just now, so this list may be out of date.</div>` : ''}
+    ${!TREATLOG.fetchedAt && treatLogLoading ? '<div class="card"><p style="color:var(--text-dim)">⏳ Reading the LPP Log…</p></div>' : ''}
+    ${(revAll ? list : list.slice(0, 25)).map(card).join('') || (TREATLOG.fetchedAt ? '<div class="card"><p style="color:var(--text-dim)">Nobody here.</p></div>' : '')}
+    ${list.length > 25 && !revAll ? `<div style="text-align:center;margin:8px 0"><button class="btn secondary sm" onclick="revAll=true;renderReviews()">Show all ${list.length}</button></div>` : ''}
+    <div class="section-label">Review message</div><div class="card">${vtTplBox('review')}</div>`;
+}
+
 // ══════════ ADD-ON OFFERS ══════════
 // Who could be offered what: lawn customers without a service, ranked by where you are already going, what is in season,
 // and (for lime) what their soil test says. Texting uses the same tap-to-text as the call-ahead messages.
@@ -6324,7 +6457,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-24-a';
+var APP_BUILD = '2026-12-24-b';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
