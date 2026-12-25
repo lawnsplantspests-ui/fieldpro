@@ -448,6 +448,7 @@ a.btn{text-decoration:none}
       <div id="page-schedule" class="page"></div>
       <div id="page-offers" class="page"></div>
       <div id="page-reviews" class="page"></div>
+      <div id="page-replies" class="page"></div>
       <div id="page-planner" class="page"></div>
       <div id="page-routes" class="page"></div>
       <div id="page-customers" class="page"></div>
@@ -853,6 +854,7 @@ const NAV_ITEMS = [
 // Secondary — still reachable, just out of the way
 const NAV_MORE = [
   { key:'offers',    label:'Offers',     emoji:'🎯' },
+  { key:'replies',   label:'Replies',    emoji:'💬' },
   { key:'reviews',   label:'Reviews',    emoji:'⭐' },
   { key:'routes',    label:'Routes',     emoji:'🗺️' },
   { key:'programs',  label:'Programs',   emoji:'📑' },
@@ -955,6 +957,7 @@ function renderCurrentPage() {
       case 'planner': renderPlanner(); break;
       case 'offers': renderOffers(); break;
       case 'reviews': renderReviews(); break;
+      case 'replies': renderReplies(); break;
       case 'routes': renderRoutes(); break;
       case 'customers': renderCustomers(); break;
       case 'programs': renderPrograms(); break;
@@ -5614,6 +5617,88 @@ function renderReviews() {
     <div class="section-label">Review message</div><div class="card">${vtTplBox('review')}</div>`;
 }
 
+// ══════════ QUICK REPLIES ══════════
+// Answers to the questions new customers text. Prices are only the ones Devon has confirmed (the same ones on the websites:
+// site-tools/prices-confirmed.txt). When a price changes, change it here and there. His own edits are kept in the settings
+// record as replies:{id:text}. Nothing is sent from FieldPro. (Built Dec 24 2026.)
+const QR = {
+  lpp: [
+    ['hello', 'First reply', "Hi, this is Devon with Lawns Plants & Pests. Thanks for reaching out. What's the address, and can you text me a photo of what you're seeing?"],
+    ['yjground', 'Yellow jackets in the ground', "Ground nests run $165 to $225. What's the address, and about where is the hole? Please don't spray it or cover it before I get there. Keep kids, pets and the mower away from it."],
+    ['yjwall', 'Nest in a wall or soffit', "A nest in a wall or soffit runs $225 to $375. If they're coming inside the house it's $375 to $500, and I put those first. Please don't spray or plug the hole. They can chew through to the inside. What's the address?"],
+    ['hornet', 'Hornet nest in a tree', "Those run $200 to $325 depending on how high it is and how easy it is to get to. If it's way up and away from people, you may not need to do anything. Can you send me a photo and the address?"],
+    ['nestafter', 'After a nest treatment', "You'll still see some activity at first. It usually takes 10 to 14 days, and a nest in a wall in August can take up to 3 weeks. If they're still going after 14 days, text me and I'll come back and treat it again for free."],
+    ['whatis', 'Bees or wasps?', "Can you send me a close photo? If they're fuzzy and brown they may be honey bees, and we try to move those alive. Please don't spray until I've seen it."],
+    ['pest', 'Ants, spiders, outside pests', "One treatment runs $100 to $250 depending on the pest and the property. Monthly is $70 to $100, March through November. I treat the outside of the house. No contract. What's the address, and what are you seeing?"],
+    ['mosq', 'Mosquitoes and ticks', "Visits start at $100 and go by property size. Most people do it monthly through the season. What's the address? I'll look at it and give you a price."],
+    ['lawn', 'Lawn care price', "It goes by the size of the lawn, so send me the address and I'll measure it and get you a price. The estimate is free and there's no contract. Is it mostly weeds, thin spots, or both?"],
+    ['seed', 'Aeration and seed', "I do aeration and seeding the first two weeks of September. That's the best time for new grass here. Send me the address and I'll get you a price and put you on the list."],
+    ['tree', 'Trees and shrubs', "Can you send me a couple of photos, one of the whole plant and one up close? Tell me about how tall it is too. I'll let you know what I think it is and if it's worth treating."],
+    ['ghog', 'Groundhog', "It's $200 to $250 for the first groundhog and $75 for each one after that on the same property. Can you send me a photo of the hole and the address?"],
+    ['attic', 'Raccoon or attic animal', "A raccoon in a chimney, with a cap put on, runs $350 to $650. Attic work with the holes closed up runs $400 to $900 depending on the number of openings and the damage. I'd need to look at it first. What are you hearing, and what time of day?"],
+    ['birds', 'Birds', "It depends on the bird, how high up it is and how much has to be closed off, so I price it after a look. Can you send me a photo and the address?"],
+    ['pets', 'Kids and pets', "I follow the product label on every treatment, and I'll tell you how long to keep kids and pets off the treated area before I start."],
+    ['when', 'When can you come out?', "I do most of my work Monday through Friday. What days work for you, and is there a gate or a dog I should know about?"],
+    ['pay', 'How do I pay?', "You pay as you go, after each visit. I take cash, check, Venmo or a card."],
+    ['notours', 'Mice, rats or roaches', "Sorry, I don't do mice, rats or roaches. You'd want a company that does indoor pest control for that. If you need anything for the lawn or outside, I'm happy to help."],
+  ],
+  apiary: [
+    ['swarm', 'Swarm hanging in the open', "We collect swarms for free. Can you send me a photo and the address, and tell me about how high it is? Please don't spray them. They can leave at any time, so the sooner the better."],
+    ['which', 'Swarm or living in there?', "Are they hanging in a ball out in the open, or going in and out of a hole? A photo or short video helps a lot. Please don't spray or plug the hole."],
+    ['removal', 'Bees in a house, price', "Live removals start at $500 for low, newer colonies. Ladder work or a bigger colony starts at $750, and tall, old or brick jobs run $1,000 and up. We don't do the repairs after. Send me photos and the address and I'll give you an exact price once I've seen it."],
+    ['sprayed', 'They already sprayed', "Don't spray any more. What did you use, and when? I need to know before I open anything up. Are bees still going in and out?"],
+    ['nuc', 'Nucs', "Nucs are $205 each. A $25 deposit per nuc holds your spot. They're ready late April through June, depending on the weather. Pickup only, here in Harrisburg. How many would you like?"],
+    ['queen', 'Queens', "Mated queens are $30 each, starting in May or June. Pickup only. How many do you need, and about when?"],
+    ['visit', 'Hands-on hive visit', "It's about 3 hours at our apiary in spring. We have the gear. One visit is $150 for one person or $200 for two. Two visits are $275 for one or $350 for two. Want me to put you on the list for spring dates?"],
+    ['mites', 'Winter mite treatment', "It's $15 a hive with a 2 hive minimum. How many hives do you have, and where are they?"],
+    ['deadout', 'Why did my hive die?', "I can look at photos for $25, or come out for $45. Before you clean it up, take photos of the cluster, the brood frames, the bottom board and the honey that's left."],
+    ['honey', 'Honey', "We're close to sold out until the new harvest. The stand is at 3502 High St. in Harrisburg, open dawn to dusk, honor system. Text me before you drive over and I'll tell you what's out."],
+  ],
+};
+let qrBiz = 'lpp', qrFind = '', qrEdit = null;
+const qrSaved = () => getPlanCfg().replies || {};
+const qrText = r => qrSaved()[r[0]] || r[2];
+const qrBy = id => QR.lpp.concat(QR.apiary).find(r => r[0] === id);
+function qrCopy(id, btn) {
+  const t = qrText(qrBy(id));
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => { btn.textContent = '✓ Copied'; setTimeout(() => { btn.textContent = 'Copy'; }, 1800); }).catch(() => prompt('Copy this reply:', t));
+}
+function qrSend(id) {
+  const raw = (document.getElementById('qr-num') || {}).value || '', ph = smsPhones({ Phone:raw })[0];
+  if (raw.trim() && !ph) { alert('That number needs 10 digits.'); return; }
+  vtGo(ph ? smsHref(ph, qrText(qrBy(id))) : 'sms:?&body=' + encodeURIComponent(qrText(qrBy(id))));
+}
+function qrSave(id) {
+  const t = ((document.getElementById('qr-edit') || {}).value || '').trim(), all = Object.assign({}, qrSaved());
+  if (!t || t === qrBy(id)[2]) delete all[id]; else all[id] = t;
+  savePlanCfg({ replies:all }); qrEdit = null; qrList();
+}
+function qrReset(id) { const all = Object.assign({}, qrSaved()); delete all[id]; savePlanCfg({ replies:all }); qrEdit = null; qrList(); }
+// only the list is redrawn while typing, so the search box and the number keep the keyboard
+function qrList() {
+  const el = document.getElementById('qr-list'); if (!el) return;
+  const q = qrFind.toLowerCase().trim(), list = QR[qrBiz].filter(r => !q || (r[1] + ' ' + qrText(r)).toLowerCase().includes(q));
+  el.innerHTML = list.map(r => `<div class="card" style="padding:12px;margin-bottom:8px">
+    <div style="font-weight:700;font-size:14px;margin-bottom:4px">${escHtml(r[1])}${qrSaved()[r[0]] ? ' <span style="font-size:11px;color:var(--accent);font-weight:500">your wording</span>' : ''}</div>
+    ${qrEdit === r[0] ? `<textarea id="qr-edit" rows="6" class="vt-area">${escHtml(qrText(r))}</textarea>
+      <div class="flex-row gap-6" style="flex-wrap:wrap;margin-top:8px"><button class="btn primary sm" onclick="qrSave('${r[0]}')">Save</button><button class="btn secondary sm" onclick="qrEdit=null;qrList()">Cancel</button>${qrSaved()[r[0]] ? `<button class="btn ghost sm" onclick="qrReset('${r[0]}')">Back to the original</button>` : ''}</div>`
+    : `<div style="font-size:14px;color:var(--text-dim);line-height:1.5;white-space:pre-line">${escHtml(qrText(r))}</div>
+      <div class="flex-row gap-6" style="flex-wrap:wrap;margin-top:8px"><button class="btn primary sm" onclick="qrCopy('${r[0]}',this)">Copy</button><button class="btn secondary sm" onclick="qrSend('${r[0]}')">💬 Text</button><button class="btn ghost sm" onclick="qrEdit='${r[0]}';qrList()">Edit</button></div>`}</div>`).join('') || '<div class="card"><p style="color:var(--text-dim)">Nothing matches that.</p></div>';
+}
+function renderReplies() {
+  const el = document.getElementById('page-replies'); if (!el) return;
+  const inp = 'width:100%;padding:10px 12px;background:var(--bg-input);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);font-size:16px';
+  const old = (document.getElementById('qr-num') || {}).value || '';
+  el.innerHTML = `<h1>Quick replies</h1>
+    <p style="font-size:13px;color:var(--text-dim);margin-bottom:12px">Answers for new customers, with your prices in them. Tap <strong>Copy</strong> and paste it into the conversation, or <strong>Text</strong> to start a new one.</p>
+    <div class="filter-pills">${[['lpp', 'Lawns Plants & Pests'], ['apiary', 'Alleman Apiary']].map(([k, l]) => `<button class="${qrBiz === k ? 'active' : ''}" onclick="qrBiz='${k}';qrEdit=null;renderReplies()">${escHtml(l)}</button>`).join('')}</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px">
+      <input id="qr-find" type="search" placeholder="Find a reply" value="${escHtml(qrFind)}" oninput="qrFind=this.value;qrList()" style="${inp}">
+      <input id="qr-num" type="tel" placeholder="Number (optional)" value="${escHtml(old)}" style="${inp}"></div>
+    <div id="qr-list"></div>`;
+  qrList();
+}
+
 // ══════════ ADD-ON OFFERS ══════════
 // Who could be offered what: lawn customers without a service, ranked by where you are already going, what is in season,
 // and (for lime) what their soil test says. Texting uses the same tap-to-text as the call-ahead messages.
@@ -6457,7 +6542,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-24-b';
+var APP_BUILD = '2026-12-24-c';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
