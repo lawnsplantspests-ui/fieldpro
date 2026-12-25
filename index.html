@@ -453,6 +453,7 @@ a.btn{text-decoration:none}
       <div id="page-products" class="page"></div>
       <div id="page-sync" class="page"></div>
       <div id="page-history" class="page"></div>
+      <div id="page-record" class="page"></div>
       <div id="page-ponds" class="page"></div>
       <div id="page-aquaticid" class="page"></div>
       <div id="page-soil" class="page st-page"></div>
@@ -957,6 +958,7 @@ function renderCurrentPage() {
       case 'mixrates': renderMixRates(); break;
       case 'sync': renderSync(); break;
       case 'history': renderHistory(); break;
+      case 'record': renderRecord(); break;
       case 'ponds': renderPonds(); break;
       case 'aquaticid': renderAquaticId(); break;
       case 'soil': renderSoilPage(); break;
@@ -1016,6 +1018,11 @@ function renderLogs() {
           <div class="hub-tile-emoji">📅</div>
           <div class="hub-tile-label">Day log</div>
           <div class="hub-tile-sub">What was logged on any day, from the LPP Log — or find a customer's days</div>
+        </button>
+        <button class="hub-tile" onclick="navigateTo('record')">
+          <div class="hub-tile-emoji">📄</div>
+          <div class="hub-tile-label">Treatment record</div>
+          <div class="hub-tile-sub">Print or send one customer's treatments for any dates</div>
         </button>
         <a class="hub-tile" href="https://lawnsplantspests-ui.github.io/lpp-log/" target="_blank" rel="noopener">
           <div class="hub-tile-emoji">🧪</div>
@@ -1352,6 +1359,7 @@ function renderCustomerDetail(el) {
       <div class="flex-row gap-6">
         ${isInactive(cid) ? '' : `<button class="btn primary sm" onclick="showScheduleWork('${cid}')">📅 Schedule work</button>`}
         <button class="btn secondary sm" onclick="showLocationEditor('${cid}')">📍 Location</button>
+        <button class="btn secondary sm" onclick="recOpen(${escHtml(JSON.stringify(name)).replace(/"/g, '&quot;')})">📄 Treatment record</button>
         <button class="btn secondary sm" onclick="showCustomerForm('${cid}')">Edit</button>
         <button class="btn ${isInactive(cid) ? 'primary' : 'secondary'} sm" onclick="schedSetActive('${cid}',${isInactive(cid)})">${isInactive(cid) ? 'Reactivate' : 'Mark inactive'}</button>
       </div>
@@ -6316,7 +6324,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-22-f';
+var APP_BUILD = '2026-12-24-a';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
@@ -7477,6 +7485,153 @@ function planCreateAll() {
   saveState();
   alert('Created ' + plannerResult.days.length + ' routes in Routes.' + (moved ? '\n' + moved + ' stops were on earlier planned days and were taken off them, so nothing is planned twice.' : ''));
   navigateTo('routes');
+}
+
+// ══════════ TREATMENT RECORD (printable, one customer + a date range) ══════════
+// Reads the LPP Log month tabs and changes nothing. The log's own notes and tank-mix wording stay off the page.
+// A time is shown only when the job timer ran: the log's Time can be when the entry was typed, not when the work was done.
+// 'Bees' is one catch-all customer with many homes, so its record needs one address picked: never mix homeowners.
+let recCust = '', recFrom = '', recTo = '', recAddr = '', recState = { busy:false, err:'', rows:null, key:'' };
+let recPdf = { key:null, blob:null, name:'' };
+const recCatchAll = n => nameKey(n) === 'bees';
+const recAddrKey = a => String(a || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const recKey = () => [nameKey(recCust), recFrom, recTo].join('|');
+function recOpen(name) { recCust = name || ''; recAddr = ''; recState = { busy:false, err:'', rows:null, key:'' }; navigateTo('record'); if (name) recMake(); }
+function recSet(f, v) { if (f === 'c') { recCust = v.trim(); recAddr = ''; } else if (f === 'from') recFrom = v; else recTo = v; }
+function recMake() {
+  if (!recCust) { alert('Pick a customer first.'); return; }
+  if (!recFrom || !recTo || recFrom > recTo) { alert('Check the dates: "From" has to be before "To".'); return; }
+  const key = recKey(), k = nameKey(recCust);
+  recState = { busy:true, err:'', rows:null, key }; renderRecord();
+  lppPost({ action:'getLogTabs' }).then(d => {
+    const need = (d.tabs || []).filter(t => {
+      const m = /^([A-Z][a-z]{2})_(\d{4})$/.exec(t), i = m ? LOG_MON.indexOf(m[1]) : -1;
+      if (i < 0) return false;
+      const ym = m[2] + '-' + String(i + 1).padStart(2, '0');
+      return ym >= recFrom.slice(0, 7) && ym <= recTo.slice(0, 7);
+    });
+    // every month has to load: a record with a month missing would look complete and not be
+    return Promise.all(need.map(tab => lppPost({ action:'getLog', tab }).then(r => { LOGFULL[tab] = r.entries || []; return LOGFULL[tab]; })));
+  }).then(all => {
+    if (recState.key !== key) return;
+    recState.rows = [].concat(...all).map(e => Object.assign({ iso:logDateToIso(e.date), min:logClockMin(e.jobStart || e.time) }, e))
+      .filter(e => nameKey(e.customer) === k && e.iso >= recFrom && e.iso <= recTo)
+      .sort((a, b) => a.iso.localeCompare(b.iso) || (a.min ?? 9999) - (b.min ?? 9999));
+    recState.busy = false;
+  }).catch(e => { if (recState.key === key) { recState.busy = false; recState.err = (e && e.message) || 'Could not reach the LPP Log'; } })
+    .then(() => { if (recState.key === key && currentPage === 'record') renderRecord(); });
+}
+// the addresses in the log for this customer: [key, address as typed most recently, entries]
+function recAddrs() {
+  const m = new Map();
+  (recState.rows || []).forEach(e => { const k = recAddrKey(e.siteAddress); const o = m.get(k) || { k, a:'', n:0 }; o.a = e.siteAddress || o.a; o.n++; m.set(k, o); });
+  return [...m.values()];
+}
+function recShown() {
+  const rows = recState.rows || [];
+  if (recAddr) return rows.filter(e => (recAddrKey(e.siteAddress) || 'none') === recAddr);
+  return recCatchAll(recCust) ? [] : rows;
+}
+const recClean = s => String(s || '').replace(/N\/A\s*—\s*Fertilizer Only/gi, 'Fertilizer, no pesticide').replace(/N\/A\s*—\s*Fertility/gi, 'Feeding').replace(/\s*—\s*(Backpack|Z-Spray|Mist Blower)\b.*$/i, '').trim();
+// Products, EPA numbers and amounts are joined by ' + ' in the log. They are only paired up when the counts match;
+// an active ingredient list can hold its own ' + ' (three-way weed sprays), so otherwise it is shown as one list.
+function recProducts(e) {
+  const sp = s => String(s || '').split(' + ').map(x => x.trim()), p = sp(e.product), n = p.length;
+  const epa = sp(e.epa), used = sp(e.totalUsed), ai = sp(e.activeIng);
+  let act = ai.length === n ? ai : (n === 2 && /^N\/A/i.test(ai[0]) ? [ai[0], ai.slice(1).join(' + ')] : null);
+  const okE = epa.length === n, okU = used.length === n;
+  const line = p.map((x, i) => {
+    const fert = okE && /^N\/A/i.test(epa[i]), none = okU && /^0(\.0+)?\s/.test(used[i]);
+    const d = [fert ? 'Fertilizer, no pesticide' : (okE && epa[i] ? (/^\d/.test(epa[i]) ? 'EPA Reg. No. ' : '') + epa[i] : ''), act && act[i] && !/^N\/A/i.test(act[i]) ? act[i] : '',
+      okU && used[i] ? (none ? 'none used this visit' : 'Used: ' + used[i].replace(/\s*\(avg\)/i, ' (average)')) : ''].filter(Boolean).join(' · ');
+    return `<div style="margin-top:3px"><b>${escHtml(recClean(x))}</b>${d ? `<br><span style="color:#444">${escHtml(d)}</span>` : ''}</div>`;
+  }).join('');
+  const rest = [!okE && e.epa ? 'EPA Reg. Nos. ' + e.epa : '', !act && e.activeIng ? 'Active ingredients: ' + recClean(e.activeIng) : '', !okU && e.totalUsed ? 'Used: ' + e.totalUsed.replace(/\s*\(avg\)/gi, ' (average)') : ''].filter(Boolean);
+  return line + (rest.length ? `<div style="color:#444;margin-top:3px">${escHtml(rest.join(' · '))}</div>` : '');
+}
+function recDocHtml(rows) {
+  const c = STATE.customers.find(x => nameKey(x.Name || x.name) === nameKey(recCust));
+  const addrs = recAddrs(), one = recAddr ? (addrs.find(a => (a.k || 'none') === recAddr) || {}).a : (addrs.filter(a => a.k).length === 1 ? addrs.find(a => a.k).a : '');
+  const file = c ? [c.Address || c.address, c.City, [c.State, c.Zip].filter(Boolean).join(' ')].filter(Boolean).join(', ') : '';
+  const several = !recAddr && addrs.filter(a => a.k).length > 1;
+  const place = recAddr ? (one || 'No address in the log') : (one || (several ? '' : file));
+  const num = v => Number(String(v || '').replace(/,/g, '')) || 0;
+  const td = 'padding:7px 8px;border-bottom:1px solid #ccc;vertical-align:top;';
+  return `<div data-rec-doc style="background:#fff;color:#1d1d1d;font:12px/1.4 Arial,Helvetica,sans-serif;padding:18px;border-radius:8px">
+    <div style="display:flex;justify-content:space-between;gap:16px;border-bottom:3px solid #1b5e20;padding-bottom:8px">
+      <div><div style="font-size:20px;font-weight:700">Treatment record</div><div>${escHtml(fmtDateFull(recFrom))} to ${escHtml(fmtDateFull(recTo))}</div></div>
+      <div style="text-align:right"><b>Lawns Plants &amp; Pests LLC</b><br>717-379-3248 · lawnsplantspests.com<br>Applicator: Devon Alleman, PA cert. 608542<br>Business license BU 14521</div>
+    </div>
+    <div style="margin:10px 0"><b>${recCatchAll(recCust) ? 'Bee and wasp service' : escHtml(recCust)}</b>${place ? '<br>' + escHtml(place) : ''}</div>
+    ${rows.length ? `<table style="width:100%;border-collapse:collapse;font-size:11.5px">
+      <thead><tr style="text-align:left;background:#eef4ec"><th style="padding:6px 8px;width:86px">Date</th><th style="padding:6px 8px">Treatment and products</th><th style="padding:6px 8px;width:190px">Where and conditions</th></tr></thead><tbody>
+      ${rows.map(e => {
+        const spot = /SPOT SPRAY ONLY/i.test(e.method || ''), pest = [...new Set(recClean(e.targetPest).split(' + ').map(x => x.trim()).filter(Boolean))].join(', ');
+        const w = [e.weather, e.temp, e.wind ? 'Wind: ' + e.wind : ''].filter(Boolean).join(', ');
+        return `<tr style="break-inside:avoid;page-break-inside:avoid"><td style="${td}">${escHtml(e.iso.slice(5, 7) + '/' + e.iso.slice(8) + '/' + e.iso.slice(0, 4))}${logClockMin(e.jobStart) != null ? '<br><span style="color:#555">' + fmtClockMin(e.min) + '</span>' : ''}</td>
+          <td style="${td}"><div style="color:#1b5e20;font-weight:700">${escHtml(recClean(e.service))}</div>${recProducts(e)}${e.rate ? `<div style="color:#444;margin-top:3px">Rate: ${escHtml(e.rate)}</div>` : ''}</td>
+          <td style="${td}">${pest ? 'For: ' + escHtml(pest) + '<br>' : ''}${escHtml(e.appSite || '')}${num(e.sqFt) ? (e.appSite ? ', ' : '') + num(e.sqFt).toLocaleString() + ' sq ft' : ''}${spot && num(e.spotSqFt) ? '<br>Weeds spot treated: ' + num(e.spotSqFt).toLocaleString() + ' sq ft' : ''}${several && e.siteAddress ? '<br>' + escHtml(e.siteAddress) : ''}${w ? '<br><span style="color:#555">' + escHtml(w) + '</span>' : ''}</td></tr>`;
+      }).join('')}</tbody></table>
+      <div style="margin-top:12px;color:#444">${rows.length} treatment entr${rows.length === 1 ? 'y' : 'ies'}, from our application log. Printed ${escHtml(fmtDateFull(schedToday()))}. Questions? Call or text 717-379-3248.</div>`
+      : '<p>No treatments in the log for these dates.</p>'}
+  </div>`;
+}
+function renderRecord() {
+  const el = document.getElementById('page-record'); if (!el) return;
+  const t = schedToday(); if (!recTo) recTo = t; if (!recFrom) recFrom = t.slice(0, 4) + '-01-01';
+  const names = [...new Set(STATE.customers.map(c => c.Name || c.name).filter(Boolean).concat(['Bees']))].sort((a, b) => a.localeCompare(b));
+  const rows = recShown(), addrs = recAddrs(), catchAll = recCatchAll(recCust), ready = !recState.busy && !recState.err && recState.rows;
+  const pick = ready && addrs.length && (catchAll || addrs.length > 1);
+  el.innerHTML = `
+    <button class="btn ghost sm" onclick="navigateTo('logs')" style="margin-bottom:14px">← Logs</button>
+    <h1>Treatment record</h1>
+    <p style="font-size:13px;color:var(--text-dim);margin-bottom:10px">A page to print or send when a customer or HOA asks what was applied. It only reads the LPP Log.</p>
+    <div class="card" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end">
+      <div class="input-group" style="margin:0"><label for="rec-c">Customer</label><input id="rec-c" list="rec-names" autocomplete="off" value="${escAttrRec(recCust)}" onchange="recSet('c',this.value)" placeholder="Start typing a name"><datalist id="rec-names">${names.map(n => `<option value="${escAttrRec(n)}">`).join('')}</datalist></div>
+      <div class="input-group" style="margin:0"><label for="rec-from">From</label><input id="rec-from" type="date" value="${recFrom}" onchange="recSet('from',this.value)"></div>
+      <div class="input-group" style="margin:0"><label for="rec-to">To</label><input id="rec-to" type="date" value="${recTo}" onchange="recSet('to',this.value)"></div>
+      <button class="btn primary" onclick="recMake()" ${recState.busy ? 'disabled' : ''}>${recState.busy ? 'Reading the log…' : 'Make the record'}</button>
+    </div>
+    ${recState.err ? `<div class="card"><p style="color:var(--warn);margin:0">The log didn't load, so no record was made: ${escHtml(recState.err)}. Tap "Make the record" to try again.</p></div>` : ''}
+    ${pick ? `<div class="card"><div class="input-group" style="margin:0"><label for="rec-a">Property</label><select id="rec-a" onchange="recAddr=this.value;renderRecord()">
+      <option value="">${catchAll ? 'Pick the address first' : 'All addresses'}</option>${addrs.map(a => `<option value="${a.k || 'none'}" ${recAddr === (a.k || 'none') ? 'selected' : ''}>${escHtml(a.a || 'No address logged')} (${a.n})</option>`).join('')}</select></div>
+      ${catchAll ? '<p style="font-size:12px;color:var(--text-dim);margin:6px 0 0">"Bees" covers many homes, so a record is made for one address at a time.</p>' : ''}</div>` : ''}
+    ${ready && !(catchAll && !recAddr && addrs.length) ? `
+      ${rows.length ? `<div class="flex-row gap-6" style="margin-bottom:10px;flex-wrap:wrap"><button class="btn secondary sm" onclick="recPrint()">🖨️ Print</button><button class="btn primary sm" id="rec-share" onclick="recShare()" disabled>⏳ Making PDF…</button></div>
+      <p style="font-size:12px;color:var(--text-dim);margin-bottom:10px">Read it over before you send it. It shows the products and amounts just as they were logged.</p>` : ''}
+      <div id="rec-out" style="overflow-x:auto">${recDocHtml(rows)}</div>` : ''}`;
+  if (ready && rows.length) recPrep(); else recPdf = { key:null, blob:null, name:'' };
+}
+const escAttrRec = s => escHtml(s).replace(/"/g, '&quot;');
+const recDoc = () => document.querySelector('#rec-out [data-rec-doc]');
+const recFile = () => ('Treatment record - ' + (recCatchAll(recCust) ? ((recAddrs().find(a => (a.k || 'none') === recAddr) || {}).a || 'Bees') : recCust) + ' ' + recFrom + ' to ' + recTo).replace(/[\\/:*?"<>|]+/g, '').trim() + '.pdf';
+function recPrint() {
+  const d = recDoc(); if (!d) return;
+  const w = window.open('', '_blank'); if (!w) { alert('Allow pop-ups for FieldPro to print.'); return; }
+  w.document.write('<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + escHtml(recFile().replace(/\.pdf$/, '')) + '</title><style>@page{margin:12mm}body{margin:0;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}thead{display:table-header-group}</style></head><body>'
+    + d.outerHTML + '<script>window.onload=function(){setTimeout(function(){window.print();},400);};<\/script></body></html>');
+  w.document.close();
+}
+// The PDF is made ahead of time so the iPhone share sheet opens on the tap itself.
+function recPrep() {
+  const d = recDoc(); if (!d) return;
+  const key = Date.now() + '|' + recFile(); recPdf = { key, blob:null, name:recFile() };
+  const btn = (t, off) => { const b = document.getElementById('rec-share'); if (b) { b.textContent = t; b.disabled = off; } };
+  let wrap = null;
+  stLoadHtml2pdf().then(() => {
+    const cl = d.cloneNode(true); cl.style.borderRadius = '0'; cl.style.width = '736px'; cl.style.boxSizing = 'border-box';
+    wrap = document.createElement('div'); wrap.style.cssText = 'position:fixed;left:-10000px;top:0;width:736px;background:#fff'; wrap.appendChild(cl); document.body.appendChild(wrap);
+    return html2pdf().set({ margin:[10,10,12,10], image:{ type:'jpeg', quality:0.95 }, html2canvas:{ scale:2, backgroundColor:'#ffffff' }, jsPDF:{ unit:'mm', format:'letter', orientation:'portrait' }, pagebreak:{ mode:['css','legacy'], avoid:'tr' } }).from(cl).outputPdf('blob');
+  }).then(b => { if (recPdf.key === key) { recPdf.blob = b; btn('📤 Share PDF', false); } })
+    .catch(() => { if (recPdf.key === key) btn('📤 Share PDF (try again)', false); })
+    .then(() => { if (wrap) wrap.remove(); });
+}
+function recShare() {
+  if (!recPdf.blob) { recPrep(); return; }
+  const { blob, name } = recPdf, file = new File([blob], name, { type:'application/pdf' });
+  const dl = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); };
+  if (navigator.canShare && navigator.canShare({ files:[file] })) navigator.share({ files:[file], title:name.replace(/\.pdf$/, '') }).catch(e => { if (!e || e.name !== 'AbortError') dl(); });
+  else dl();
 }
 
 // ══════════ HISTORY ══════════
