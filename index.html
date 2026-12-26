@@ -449,6 +449,7 @@ a.btn{text-decoration:none}
       <div id="page-offers" class="page"></div>
       <div id="page-reviews" class="page"></div>
       <div id="page-callers" class="page"></div>
+      <div id="page-buy" class="page"></div>
       <div id="page-replies" class="page"></div>
       <div id="page-planner" class="page"></div>
       <div id="page-routes" class="page"></div>
@@ -866,6 +867,7 @@ const NAV_MORE = [
   { key:'equipment', label:'Equipment',  emoji:'🚜' },
   { key:'mixrates',  label:'Mix Rates',  emoji:'💧' },
   { key:'costs',     label:'Costs',      emoji:'💲' },
+  { key:'buy',       label:'To buy',     emoji:'🛒' },
   { key:'quote',     label:'Quote',      emoji:'🧾' },
   { key:'soil',      label:'Soil',       emoji:'🧪' },
   { key:'history',   label:'History',    emoji:'📜' },
@@ -976,6 +978,7 @@ function renderCurrentPage() {
       case 'logs': renderLogs(); break;
       case 'equipment': renderEquipment(); break;
       case 'costs': renderCosts(); break;
+      case 'buy': renderBuy(); break;
       case 'quote': renderQuote(); break;
     }
     // Render any pending bait station maps
@@ -5879,6 +5882,167 @@ function renderCallers() {
   ldList();
 }
 
+// ══════════ TO BUY ══════════
+// What to order: last year's product use from the LPP Log (same amounts as Costs), less what's on the shelf and what's
+// already ordered. Shelf counts go down by themselves as jobs are logged. One 'stock' record in customerPrograms:
+// items[key] = {have, haveAt, order, need, needYear, skip}, all in packs (or plain units when the pack size isn't known).
+// An estimate to order from, nothing is ordered or sent from here. (Built Dec 26 2026.)
+const BUY_SAME = [[/^(Strike 3|Quali-Pro 3-D)\b/i, '3way', '3-way herbicide (Strike 3 or Quali-Pro 3-D)']];   // same three actives, bought as either one
+const BUY_NOTE = [
+  [/Protego/i, 'Before you order, ask which EPA label the new bags carry and that it still lists home lawns.'],
+  [/18-2-3/, 'Before you order, settle which lawns get 18-2-3 and which get 18-0-4 (no phosphorus).'],
+  [/Manicure|Chlorothalonil/i, "Check the shrub rate on the jug before you order. The amount used before may be more than you need."]];
+const BUY_WIN = [['04-30', 'Through April'], ['06-30', 'Through June'], ['12-31', 'Whole year']];
+const BUY_SKID = 40;   // bags to a skid (Devon, Nov 13 2026)
+let buyWin = '', buyShowAll = false;
+function buyRecord(create) {
+  let r = STATE.customerPrograms.find(cp => cp.kind === 'stock');
+  if (!r && create) { r = { id:uid(), kind:'stock', customerId:'_stock', programName:'Shelf counts', year:null, rounds:[], items:{} }; STATE.customerPrograms.push(r); }
+  if (r && (!r.items || Array.isArray(r.items))) r.items = {};
+  return r;
+}
+function buyPackName(it) {   // '50 lb bag' → bag, '2.5 gal jug' → jug
+  const m = /\b(bag|jug|bottle|case|pail|box|can|tube|pack|packet|bucket)s?\b/i.exec((it && it.pack) || '');
+  return m ? m[1].toLowerCase() : 'container';
+}
+const buyPl = (n, w) => (+(+n).toFixed(1)).toLocaleString() + ' ' + (/^(lb|oz|fl oz|gal|each)$/.test(w) ? w : +n === 1 ? w : w === 'box' ? 'boxes' : w + 's');
+function buyCrunch() {
+  const today = schedToday(), dec = today.slice(5, 7) === '12', Y = +today.slice(0, 4), year = dec ? Y + 1 : Y, base = year - 1;
+  const from = dec ? '00-00' : today.slice(5), mo = today.slice(5, 7), end = buyWin || (dec || mo < '05' ? '06-30' : '12-31');
+  const cr = costRecord(false), items = (cr && cr.items) || [], rec = buyRecord(false), P = {}, all = Object.values(TREATLOG.tabs).flat();
+  const find = (name, un) => {
+    const it0 = costItemFor(name, items), short = /^\(unclear\)/.test(name) ? name.replace(/^\(unclear\)\s*/, '') : costShortName(name).replace(/\s+—.*$/, ''), same = BUY_SAME.find(s => s[0].test(name) || (it0 && s[0].test(it0.match)));
+    const it = same ? items.find(i => same[0].test(i.match)) || null : it0;
+    const u = it ? costUnit(it.unit) : costUnit(un), key = same ? same[1] : it ? String(it.match).toLowerCase() : short.toLowerCase() + '|' + u;
+    const p = P[key] = P[key] || { key, it, name:same ? same[2] : it ? it.label || it.match : short, unit:u, qty:it && +it.packQty > 0 ? +it.packQty : 1, total:0, win:0, rest:0, usedNow:0, uses:[], groups:{}, first:'', jobs:0, mix:0, base };
+    return p;
+  };
+  // an entry saved with no product name shows under its service instead
+  const prodName = (n, e) => n.replace(/^\(unclear\)\s*/, '').trim() ? n : 'No product name in the log: ' + String(e.s).replace(/\s*\(.*$/, '');
+  const add = (p, d, amt, g) => {
+    p.uses.push([d, amt]);
+    if (d.slice(0, 4) === String(year)) p.usedNow += amt;
+    if (d.slice(0, 4) !== String(base)) return;
+    const md = d.slice(5); p.total += amt; p.jobs++;
+    if (md <= from) return;
+    p.rest += amt;
+    if (md <= end) { p.win += amt; p.groups[g] = 1; if (!p.first || md < p.first) p.first = md; }
+  };
+  const adj = costAdjuvant(cr, items), adjIt = adj && items.find(i => i.adjuvant && costConvert(1, 'fl oz', i.unit) != null);
+  all.forEach(e => {
+    const g = costGroupOfLog(e.s);
+    (e.u || []).forEach(([name, a, un, flag]) => {
+      const p = find(prodName(name, e), flag === 'mix' ? 'fl oz' : un);
+      if (flag === 'mix') { if (e.d.slice(0, 4) === String(base)) p.mix++; return; }
+      const q = costConvert(a, un, p.unit);
+      if (q == null) { if (e.d.slice(0, 4) === String(base)) p.mix++; return; }
+      add(p, e.d, q, g);
+    });
+    if (adjIt && e.g > 0 && /^Rd /.test(g)) { const p = find(adjIt.match, 'fl oz'); p.name = 'Spray adjuvant (LI 700 or Gulf Stream)'; add(p, e.d, costConvert(e.g / adj.tank * adj.oz, 'fl oz', p.unit), g); }
+  });
+  items.filter(i => i.notLogged && !i.adjuvant).forEach(i => { find(i.match, i.unit).noLog = true; });
+  const list = Object.values(P).map(p => {
+    const s = (rec && rec.items[p.key]) || {}, w = p.it && +p.it.packQty > 0 ? buyPackName(p.it) : p.unit;
+    p.s = s; p.w = w; p.own = s.need != null && s.needYear === year;
+    // his own number is for the whole year: take off what's logged this year, then the share that falls in the window
+    p.need = p.own ? Math.max(0, s.need * p.qty - p.usedNow) * (p.rest > 0 ? p.win / p.rest : 1) : p.win;
+    p.counted = s.have != null;
+    p.have = p.counted ? Math.max(0, s.have * p.qty - p.uses.reduce((a, [d, q]) => a + (d > s.haveAt ? q : 0), 0)) : 0;
+    p.order = (+s.order || 0) * p.qty;
+    const short = p.need - p.have - p.order;
+    p.buy = s.skip || !(short > 1e-6) ? 0 : p.w === p.unit && p.qty === 1 ? +short.toFixed(1) : Math.ceil(short / p.qty - 1e-6);
+    p.cost = p.it && +p.it.packPrice > 0 ? p.buy * p.it.packPrice : null;
+    p.fert = /\b\d{1,2}-\d{1,2}-\d{1,2}\b/.test(p.name) && p.qty === 50;
+    return p;
+  }).filter(p => p.total > 0 || p.mix || p.noLog || p.counted || p.order > 0 || p.own || p.usedNow > 0);
+  list.sort((a, b) => (a.first || '99').localeCompare(b.first || '99') || a.name.localeCompare(b.name));
+  return { year, base, end, from, list };
+}
+const buySkids = n => { const s = Math.floor(n / BUY_SKID), r = n % BUY_SKID; return n < BUY_SKID ? '' : ' (' + s + ' skid' + (s === 1 ? '' : 's') + (r ? ' and ' + buyPl(r, 'bag') : '') + ')'; };
+const buyWhen = md => { const m = +md.slice(0, 2), d = +md.slice(3); return ['January','February','March','April','May','June','July','August','September','October','November','December'][m - 1] + ' ' + d; };
+let buyKeys = [];
+function buyCard(p) {
+  const i = buyKeys.push(p.key) - 1, loose = p.qty === 1 && p.w === p.unit, amt = x => loose ? buyPl(x, p.unit) : x > 0 && x / p.qty < 0.1 ? `under a tenth of a ${p.w}` : buyPl(x / p.qty, p.w), note = BUY_NOTE.find(n => n[0].test(p.name));
+  const head = p.s.skip ? 'Not buying' : p.buy ? (loose ? 'Short ' : 'Buy ') + buyPl(p.buy, p.w) : p.need > 0 ? 'Covered' : p.own ? 'None needed' : p.need === 0 && !p.noLog && !p.mix ? 'Not needed' : 'Set a number';
+  return `<div class="card mb-8" style="border-left:4px solid ${p.buy ? 'var(--accent)' : 'var(--border)'}">
+    <div class="flex-between" style="gap:10px;align-items:flex-start">
+      <div style="min-width:0"><div style="font-weight:700">${escHtml(p.name)}</div>
+        <div style="font-size:12px;color:var(--text-dim)">${Object.keys(p.groups).sort(costGroupSort).map(escHtml).join(', ')}${p.first ? `${Object.keys(p.groups).length ? ' · ' : ''}first used ${buyWhen(p.first)}, ${p.base}` : ''}</div></div>
+      <div style="text-align:right;white-space:nowrap;flex:none"><div style="font-weight:700;color:${p.buy ? 'var(--accent)' : 'var(--text-dim)'}">${head}</div>${p.buy && p.cost != null ? `<div style="font-size:12px;color:var(--text-dim)">about ${costMoney(p.cost)}</div>` : ''}</div>
+    </div>
+    <div style="font-size:13px;margin-top:6px;line-height:1.55">${p.noLog && !p.own ? "The log doesn't record this one, so put in how much you want." : `Need ${amt(p.need)}${p.own ? ' (your number)' : ''}${p.fert && p.buy >= BUY_SKID ? `<br>Buying ${buyPl(p.buy, p.w)}${buySkids(p.buy)}` : ''}`}<br>
+      On the shelf: ${p.counted ? `${amt(p.have)} <span style="color:var(--text-dim)">(counted ${fmtDate(p.s.haveAt)}${p.have < p.s.have * p.qty - 1e-6 ? ', less jobs since' : ''})</span>` : '<span style="color:var(--warn)">not counted</span>'}${p.order ? `<br>Ordered: ${amt(p.order)}` : ''}</div>
+    ${p.mix ? `<div style="font-size:12px;color:var(--warn);margin-top:4px">${p.mix} job${p.mix === 1 ? '' : 's'} in ${p.base} didn't record how much product was used, so this may be low.</div>` : ''}
+    ${note ? `<div style="font-size:12px;color:var(--warn);margin-top:4px">${note[1]}</div>` : ''}
+    <div class="flex-row gap-6" style="margin-top:8px;flex-wrap:wrap"><button class="btn secondary sm" onclick="buyForm(${i})">Update</button>${p.order ? `<button class="btn secondary sm" onclick="buyArrived(${i})">It came in</button>` : p.buy ? `<button class="btn secondary sm" onclick="buyOrdered(${i})">I ordered it</button>` : ''}${p.it ? '' : `<button class="btn ghost sm" onclick="buyPrice(${i})">Add price and size</button>`}</div></div>`;
+}
+function renderBuy() {
+  const el = document.getElementById('page-buy'); if (!el) return;
+  if (!TREATLOG.fetchedAt && !treatLogLoading && !treatLogError && apiLoaded) refreshTreatLog();
+  if (!Object.values(TREATLOG.tabs).some(a => a.some(e => e.u))) { el.innerHTML = `<h1>To buy</h1><div class="card"><p style="color:var(--text-dim)">${treatLogLoading ? '⏳ Reading the LPP Log…' : treatLogError ? 'Could not read the LPP Log: ' + escHtml(treatLogError) : 'The LPP Log has not been read yet.'}</p></div>`; return; }
+  buyKeys = [];
+  const X = buyCrunch(), act = X.list.filter(p => p.buy), rest = X.list.filter(p => !p.buy && (p.need > 0 || p.order > 0 || p.noLog || p.mix || p.own || p.s.skip)), later = X.list.filter(p => !act.includes(p) && !rest.includes(p));
+  const cost = act.reduce((a, p) => a + (p.cost || 0), 0), noP = act.filter(p => p.cost == null).length, bags = act.filter(p => p.fert).reduce((a, p) => a + p.buy, 0), unc = act.filter(p => !p.counted).length;
+  el.innerHTML = `<h1>To buy for ${X.year}</h1>
+    <p style="font-size:13px;color:var(--text-dim);margin-bottom:12px">From what you used in ${X.base}, less what's on the shelf. New or lost customers aren't counted, so change any number that looks off.</p>
+    <div class="filter-pills">${BUY_WIN.filter(w => w[0] > X.from).map(([k, l]) => `<button class="${X.end === k ? 'active' : ''}" onclick="buyWin='${k}';renderBuy()">${l}</button>`).join('')}</div>
+    <div class="card mb-8"><div style="font-size:20px;font-weight:700">${act.length ? 'About ' + costMoney(cost) : 'Nothing to buy'}</div>
+      <div style="font-size:13px;color:var(--text-dim);line-height:1.55">${act.length} product${act.length === 1 ? '' : 's'}${noP ? `, ${noP} with no price yet` : ''}${bags ? `<br>Fertilizer: ${buyPl(bags, 'bag')}${buySkids(bags)}` : ''}${unc ? `<br><span style="color:var(--warn)">${unc} not counted yet, so the list assumes you have none.</span>` : ''}</div>
+      ${act.length ? '<div class="flex-row gap-6" style="margin-top:10px"><button class="btn primary sm" onclick="buyShare()">Order list</button></div>' : ''}</div>
+    ${act.map(buyCard).join('')}
+    ${rest.length ? `<div class="section-label">Covered or waiting on you</div>${rest.map(buyCard).join('')}` : ''}
+    ${later.length ? `<div style="text-align:center;margin:10px 0"><button class="btn ghost sm" onclick="buyShowAll=!buyShowAll;renderBuy()">${buyShowAll ? 'Hide' : 'Show'} ${later.length} not needed in this time</button></div>${buyShowAll ? later.map(buyCard).join('') : ''}` : ''}`;
+}
+const buyGet = i => { const k = buyKeys[i], X = buyCrunch(); return Object.assign({ year:X.year, base:X.base }, X.list.find(p => p.key === k)); };
+const buyR = n => +(+n).toFixed(2);
+function buyPut(key, patch) {
+  const r = buyRecord(true), it = Object.assign({}, r.items[key], patch);
+  Object.keys(it).forEach(k => { if (it[k] == null || it[k] === false) delete it[k]; });
+  r.items[key] = it; r.updated = schedToday(); saveState(); renderCurrentPage();
+}
+function buyForm(i) {
+  const p = buyGet(i), pl = p.w === p.unit ? p.unit : p.w === 'box' ? 'boxes' : p.w + 's', size = p.it && p.it.pack ? ' (' + escHtml(p.it.pack) + ')' : '';
+  const f = (id, label, v, ph) => `<div class="input-group"><label>${label}</label><input id="by-${id}" type="number" inputmode="decimal" step="any" min="0" value="${v == null ? '' : v}" placeholder="${ph || ''}"></div>`;
+  showModal(escHtml(p.name), `<p style="font-size:13px;color:var(--text-dim);margin-bottom:10px">Count in ${pl}${size}. Part of one is fine, like 1.5.</p>
+    ${f('have', 'On the shelf now', p.counted ? buyR(p.have / p.qty) : null, 'not counted')}
+    ${f('order', 'Ordered, not here yet', p.s.order || null, '0')}
+    ${f('need', `Need for all of ${p.year}`, p.own ? p.s.need : null, p.total > 0 ? p.base + ': ' + buyR(p.total / p.qty) : 'how many')}
+    <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin-bottom:12px"><input id="by-skip" type="checkbox" style="width:auto"${p.s.skip ? ' checked' : ''}> Don't buy this one</label>
+    <div class="flex-row gap-6" style="justify-content:flex-end"><button class="btn secondary" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="buySave(${i})">Save</button></div>`);
+}
+function buySave(i) {
+  const p = buyGet(i), v = {};
+  for (const k of ['have', 'order', 'need']) {
+    const el = document.getElementById('by-' + k), t = el.value.trim();
+    if ((el.validity && el.validity.badInput) || (t && !(+t >= 0))) { alert('Use a plain number.'); return; }
+    v[k] = t === '' ? null : +t;
+  }
+  // leave the count alone if he didn't change it, so its date stays true
+  const same = p.counted && v.have === buyR(p.have / p.qty), patch = { order:v.order || null, need:v.need, needYear:v.need == null ? null : p.year, skip:document.getElementById('by-skip').checked || null };
+  if (!same) { patch.have = v.have; patch.haveAt = v.have == null ? null : schedToday(); }
+  closeModal(); buyPut(p.key, patch);
+}
+function buyOrdered(i) { const p = buyGet(i); buyPut(p.key, { order:buyR((+p.s.order || 0) + p.buy) }); }
+function buyArrived(i) {
+  const p = buyGet(i);
+  if (!p.counted && !confirm("You haven't counted this one, so the shelf will show only what just came in. OK?")) return;
+  buyPut(p.key, { have:buyR((p.have + p.order) / p.qty), haveAt:schedToday(), order:null });
+}
+function buyPrice(i) { const p = buyGet(i); costTab = 'prices'; costEdit = { newName:p.name, unit:p.unit }; navigateTo('costs'); window.scrollTo(0, 0); }
+function buyListText() {
+  return buyCrunch().list.filter(p => p.buy).map(p => { const n = p.name.replace(/\s+-\s+(Rd|aeration).*$/i, ''); return p.w === p.unit && p.qty === 1 ? n + ', at least ' + buyPl(p.buy, p.unit) : buyPl(p.buy, p.w) + (p.it && p.it.pack ? ' (' + p.it.pack + ')' : '') + ' ' + n; }).join('\n');
+}
+function buyShare() {
+  showModal('Order list', `<p style="font-size:13px;color:var(--text-dim);margin-bottom:8px">Take out anything this supplier doesn't carry. Prices are left off.</p>
+    <textarea id="by-list" rows="12" style="width:100%">${escHtml(buyListText())}</textarea>
+    <div class="flex-row gap-6" style="justify-content:flex-end;flex-wrap:wrap;margin-top:10px"><button class="btn secondary" onclick="closeModal()">Close</button><button class="btn secondary" onclick="buySend('mail')">Email</button><button class="btn secondary" onclick="buySend('sms')">Text</button><button class="btn primary" onclick="buyCopy(this)">Copy</button></div>`);
+}
+const buySend = how => { const t = encodeURIComponent(document.getElementById('by-list').value); vtGo(how === 'sms' ? 'sms:?&body=' + t : 'mailto:?subject=' + encodeURIComponent('Order for Lawns Plants & Pests') + '&body=' + t); };
+function buyCopy(b) {
+  const el = document.getElementById('by-list'), ok = () => { b.textContent = 'Copied'; }, old = () => { el.focus(); el.select(); if (document.execCommand('copy')) ok(); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(el.value).then(ok, old); else old();
+}
+
 // ══════════ ADD-ON OFFERS ══════════
 // Who could be offered what: lawn customers without a service, ranked by where you are already going, what is in season,
 // and (for lime) what their soil test says. Texting uses the same tap-to-text as the call-ahead messages.
@@ -6722,7 +6886,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-25-a';
+var APP_BUILD = '2026-12-26-a';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
