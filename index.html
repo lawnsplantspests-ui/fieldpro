@@ -448,6 +448,7 @@ a.btn{text-decoration:none}
       <div id="page-schedule" class="page"></div>
       <div id="page-offers" class="page"></div>
       <div id="page-reviews" class="page"></div>
+      <div id="page-callers" class="page"></div>
       <div id="page-replies" class="page"></div>
       <div id="page-planner" class="page"></div>
       <div id="page-routes" class="page"></div>
@@ -853,6 +854,7 @@ const NAV_ITEMS = [
 ];
 // Secondary — still reachable, just out of the way
 const NAV_MORE = [
+  { key:'callers',   label:'Callers',    emoji:'📞' },
   { key:'offers',    label:'Offers',     emoji:'🎯' },
   { key:'replies',   label:'Replies',    emoji:'💬' },
   { key:'reviews',   label:'Reviews',    emoji:'⭐' },
@@ -957,6 +959,7 @@ function renderCurrentPage() {
       case 'planner': renderPlanner(); break;
       case 'offers': renderOffers(); break;
       case 'reviews': renderReviews(); break;
+      case 'callers': renderCallers(); break;
       case 'replies': renderReplies(); break;
       case 'routes': renderRoutes(); break;
       case 'customers': renderCustomers(); break;
@@ -1178,7 +1181,7 @@ function renderWorkboard() {
   const tab = WB_TABS.find(t => t.key === wbTab) || WB_TABS[0];
   if (tab.key === 'today') {
     wxEnsure();
-    body = rainUndoHtml() + (todayRoutes.length ? todayRoutes.map(rt => {
+    body = ldTodayHtml() + rainUndoHtml() + (todayRoutes.length ? todayRoutes.map(rt => {
       const left = (rt.stops || []).filter(st => st.status !== 'completed').length;
       const stops = (rt.stops || []).filter(st => !q || (st.customerName || '').toLowerCase().includes(q));
       return todayWxHtml(rt) + `<div class="card clickable" onclick="navigateTo('routes')" style="border-left:3px solid var(--accent)">
@@ -5699,6 +5702,183 @@ function renderReplies() {
   qrList();
 }
 
+// ══════════ NEW CALLERS ══════════
+// People who called, texted or filled in the form and aren't customers yet. One record each (kind 'lead' in
+// customerPrograms, so it syncs like the plans). LPP only: Apiary buyers stay in the Apiary's own tracker.
+// status: 'new' (needs an answer or a price) → 'quoted' → 'won' or 'lost'. next = the day to get back to them.
+// Nothing is sent from FieldPro. (Built Dec 25 2026.)
+const LD_WANT = [   // [what they want, the quick reply that answers it]
+  ['Yellow jackets in the ground', 'yjground'], ['Nest in a wall or soffit', 'yjwall'], ['Hornet nest', 'hornet'], ['Bees or wasps, not sure', 'whatis'],
+  ['Ants, spiders, outside pests', 'pest'], ['Mosquitoes or ticks', 'mosq'], ['Lawn care', 'lawn'], ['Aeration or seeding', 'seed'], ['Trees or shrubs', 'tree'],
+  ['Groundhog', 'ghog'], ['Raccoon or attic animal', 'attic'], ['Birds', 'birds'], ['Pond or basin', 'hello'], ['Weeds, brush or invasives', 'hello'], ['Something else', 'hello']];
+const LD_SRC = ['Google', 'Website form', 'Neighbor or friend', 'Facebook', 'Nextdoor', 'Truck or yard sign', 'Past customer', "Didn't say"];
+const LD_WHY = ['Price', 'Went with someone else', 'Never answered', 'Too far', "Not something I do", 'Took care of it', 'Other'];
+const LD_CHECK = "Hey {name}!\n\nIt's Devon with Lawns Plants & Pests. Just checking in on the price I gave you. Any questions let me know.";
+let ldTab = 'open', ldFind = '', ldId = null, ldReply = 'hello';
+const ldAll = () => STATE.customerPrograms.filter(p => p.kind === 'lead');
+const ldBy = id => ldAll().find(l => l.id === id);
+const ldOpen = l => l.status === 'new' || l.status === 'quoted';
+const ldDue = () => { const t = schedToday(); return ldAll().filter(l => ldOpen(l) && (l.next || '') <= t).sort((a, b) => (a.next || '').localeCompare(b.next || '')); };
+const ldFirst = l => (String(l.name || '').trim().split(/\s+/)[0]) || 'there';
+const ldLabel = l => l.name || (smsPhone(l) ? fmtPhone(smsPhone(l)) : 'No name yet');
+const ldNote = (l, t) => { (l.notes = l.notes || []).push({ d:schedToday(), t }); };
+function ldSave(l) { saveState(); renderCurrentPage(); return l; }
+// already a customer (or already on this list) with the same phone number or the same name
+function ldMatch(l, list, nameOf) {
+  const ph = smsPhones(l), n = nameKey(l.name);
+  return list.find(c => c !== l && ((ph.length && smsPhones(c).some(p => ph.includes(p))) || (n && n.includes(' ') && nameKey(nameOf(c)) === n)));
+}
+const ldCustomer = l => ldMatch(l, STATE.customers, c => c.Name || c.name);
+const ldWhen = l => { const g = daysBetween(schedToday(), l.next || schedToday()); return g < 0 ? -g + (g === -1 ? ' day late' : ' days late') : g === 0 ? 'today' : g === 1 ? 'tomorrow' : fmtDate(l.next); };
+
+function ldForm(id) {
+  const l = id ? ldBy(id) : {}; if (!l) return;
+  const opt = (list, v, none) => (v && !list.includes(v) ? [v] : []).concat(list).map(x => `<option${x === v ? ' selected' : ''}>${escHtml(x)}</option>`).join('').replace(/^/, none ? `<option value="">${none}</option>` : '');
+  showModal(id ? 'Edit caller' : 'New caller', `
+    <div class="grid-2">
+      <div class="input-group"><label>Name</label><input id="ld-name" value="${escHtml(l.name || '')}" autocomplete="off"></div>
+      <div class="input-group"><label>Phone</label><input id="ld-phone" type="tel" value="${escHtml(l.phone || '')}" autocomplete="off" oninput="ldDupHint('${id || ''}')"></div>
+    </div>
+    <div id="ld-dup" style="font-size:12px;color:var(--warn);margin:-6px 0 10px"></div>
+    <div class="input-group"><label>What do they want?</label><select id="ld-want">${opt(LD_WANT.map(w => w[0]), l.want, 'Pick one')}</select></div>
+    <div class="grid-2">
+      <div class="input-group"><label>Address</label><input id="ld-addr" value="${escHtml(l.addr || '')}" autocomplete="off"></div>
+      <div class="input-group"><label>Town</label><input id="ld-town" value="${escHtml(l.town || '')}" autocomplete="off"></div>
+      <div class="input-group"><label>How did they find you?</label><select id="ld-src">${opt(LD_SRC, l.src, 'Pick one')}</select></div>
+      <div class="input-group"><label>Get back to them</label><input id="ld-next" type="date" value="${escHtml(l.next || schedToday())}"></div>
+      <div class="input-group"><label>Email</label><input id="ld-email" type="email" value="${escHtml(l.email || '')}" autocomplete="off"></div>
+      <div class="input-group"><label>Price you gave</label><input id="ld-price" value="${escHtml(l.price || '')}" placeholder="blank until you give one" autocomplete="off"></div>
+    </div>
+    <div class="input-group"><label>Notes</label><textarea id="ld-memo" placeholder="Where the nest is, gate, dog, best time to call">${escHtml(l.memo || '')}</textarea></div>
+    <div class="flex-row gap-6" style="justify-content:flex-end;flex-wrap:wrap">
+      ${id ? `<button class="btn ghost" onclick="ldDelete('${id}')" style="margin-right:auto">Delete</button>` : ''}
+      <button class="btn secondary" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="ldSaveForm('${id || ''}')">Save</button></div>`);
+}
+const ldVal = k => String((document.getElementById('ld-' + k) || {}).value || '').trim();
+function ldDupHint(id) {
+  const probe = { id, name:ldVal('name'), phone:ldVal('phone') }, el = document.getElementById('ld-dup'); if (!el) return;
+  const c = smsPhones(probe).length && ldCustomer(probe), o = smsPhones(probe).length && ldMatch(probe, ldAll().filter(x => x.id !== id), x => x.name);
+  el.textContent = c ? 'That number is already a customer: ' + (c.Name || c.name) : o ? 'That number is already on this list: ' + ldLabel(o) + ' (' + fmtDate(o.date) + ')' : '';
+}
+function ldSaveForm(id) {
+  const v = {}; ['name', 'phone', 'want', 'addr', 'town', 'src', 'next', 'email', 'price', 'memo'].forEach(k => { v[k] = ldVal(k); });
+  if (!v.name && !v.phone && !v.email) { alert('Put in a name, a phone number or an email.'); return; }
+  if (v.phone && !smsPhones(v).length) { alert('That phone number needs 10 digits.'); return; }
+  v.next = v.next || schedToday();
+  let l = id && ldBy(id);
+  if (!l) { l = { id:uid(), kind:'lead', customerId:'_lead', programName:'New caller', year:null, rounds:[], date:schedToday(), status:'new', notes:[] }; STATE.customerPrograms.push(l); }
+  if (v.price && v.price !== (l.price || '')) { ldNote(l, 'Gave a price: ' + v.price); if (l.status === 'new') { l.status = 'quoted'; if (v.next <= schedToday()) v.next = addDays(schedToday(), 3); } }
+  Object.assign(l, v); closeModal(); ldSave(l);
+}
+function ldDelete(id) {
+  const l = ldBy(id); if (!l || !confirm('Delete ' + ldLabel(l) + ' from this list? This cannot be undone.')) return;
+  STATE.customerPrograms = STATE.customerPrograms.filter(p => p !== l); closeModal(); ldSave();
+}
+
+// the text to send: a quick reply for someone new, a check-in for someone who already has a price
+function ldText(id, reply) {
+  const l = ldBy(id); if (!l) return;
+  ldId = id; ldReply = reply || (l.status === 'quoted' ? '_check' : (LD_WANT.find(w => w[0] === l.want) || [])[1] || 'hello');
+  const body = ldReply === '_check' ? (getPlanCfg().txtCheck || LD_CHECK).replace(/\{name\}/g, () => ldFirst(l)) : qrText(qrBy(ldReply)), phones = smsPhones(l);
+  showModal('Text ' + escHtml(ldLabel(l)), `
+    <div class="input-group"><label>Message</label><select onchange="ldText('${id}',this.value)"><option value="_check"${ldReply === '_check' ? ' selected' : ''}>Checking in on the price</option>${QR.lpp.map(r => `<option value="${r[0]}"${r[0] === ldReply ? ' selected' : ''}>${escHtml(r[1])}</option>`).join('')}</select></div>
+    <textarea id="ld-body" rows="7" class="vt-area">${escHtml(body)}</textarea>
+    <div style="font-size:11px;color:var(--text-muted);margin:4px 0 10px">Change anything you like. Your Messages app opens with it written and you send it from there. They move to ${l.status === 'quoted' ? 'a week' : '2 days'} from now on this list.</div>
+    <div class="flex-row gap-6" style="flex-wrap:wrap">${phones.map((p, n) => `<button class="btn primary" onclick="ldSend(${n})">💬 ${phones.length > 1 ? fmtPhone(p) : 'Text'}</button>`).join('')}
+      ${!phones.length && smsEmails(l).length ? '<button class="btn primary" onclick="ldSend(-1)">✉️ Email</button>' : ''}
+      <button class="btn secondary" onclick="ldCopy()">Copy</button>
+      ${ldReply === '_check' ? '<button class="btn ghost sm" onclick="ldSaveCheck()">Save as my usual wording</button>' : ''}</div>`);
+}
+function ldSaveCheck() {
+  const l = ldBy(ldId), f = ldFirst(l), t = ldVal('body');   // only the greeting holds the name
+  savePlanCfg({ txtCheck:t ? t.replace(f, () => '{name}') : '' }); alert(t ? 'Saved.' : 'Back to the original wording.'); ldText(ldId, '_check');
+}
+function ldTouched(l, what) { ldNote(l, what); l.next = addDays(schedToday(), l.status === 'quoted' ? 7 : 2); l.waiting = true; ldSave(l); }
+function ldSend(n) {
+  const l = ldBy(ldId), body = ldVal('body'); if (!l || !body) return;
+  const href = n < 0 ? 'mailto:' + smsEmails(l).join(',') + '?subject=' + encodeURIComponent('Lawns Plants & Pests') + '&body=' + encodeURIComponent(body) : smsHref(smsPhones(l)[n], body);
+  ldTouched(l, ldReply === '_check' ? 'Checked in' : (n < 0 ? 'Emailed: ' : 'Texted: ') + qrBy(ldReply)[1]); closeModal(); vtGo(href);
+}
+function ldCopy() {
+  const t = ldVal('body');
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => alert('Copied.')).catch(() => prompt('Copy this message:', t));
+}
+function ldCall(id) { const l = ldBy(id); ldTouched(l, 'Called'); vtGo('tel:' + smsPhone(l)); }
+function ldPrice(id) {
+  const l = ldBy(id); if (!l) return; ldId = id;
+  showModal('Price for ' + escHtml(ldLabel(l)), `<div class="input-group"><label>Price you gave</label><input id="ld-price" value="${escHtml(l.price || '')}" placeholder="$" autocomplete="off"></div>
+    <div style="font-size:12px;color:var(--text-dim);margin-bottom:8px">Remind me to check in with them:</div>
+    <div class="flex-row gap-6" style="flex-wrap:wrap">${[[2, '2 days'], [3, '3 days'], [7, '1 week'], [14, '2 weeks']].map(([d, t]) => `<button class="btn ${d === 3 ? 'primary' : 'secondary'}" onclick="ldPriceSet(${d})">${t}</button>`).join('')}</div>`);
+}
+function ldPriceSet(days) {
+  const l = ldBy(ldId), p = ldVal('price'); if (!p) { alert('Put in the price first.'); return; }
+  l.price = p; l.status = 'quoted'; l.waiting = false; l.next = addDays(schedToday(), days); ldNote(l, 'Gave a price: ' + p); closeModal(); ldSave(l);
+}
+function ldLater(id, days) { const l = ldBy(id); l.next = addDays(schedToday(), days); ldSave(l); }
+function ldWon(id) { const l = ldBy(id); l.status = 'won'; l.closed = schedToday(); ldNote(l, 'Booked'); ldSave(l); }
+function ldLostAsk(id) {
+  ldId = id;
+  showModal('What happened?', `<div class="flex-row gap-6" style="flex-wrap:wrap">${LD_WHY.map((w, i) => `<button class="btn secondary" onclick="ldLost(${i})">${escHtml(w)}</button>`).join('')}</div>`);
+}
+function ldLost(i) { const l = ldBy(ldId); l.status = 'lost'; l.why = LD_WHY[i]; l.closed = schedToday(); ldNote(l, 'Closed: ' + LD_WHY[i]); closeModal(); ldSave(l); }
+function ldReopen(id) { const l = ldBy(id); l.status = l.price ? 'quoted' : 'new'; delete l.why; delete l.closed; l.next = schedToday(); ldNote(l, 'Reopened'); ldSave(l); }
+// opens the normal New Customer form with what is already known; nothing is added until he taps Save there
+function ldToCustomer(id) {
+  const l = ldBy(id); showCustomerForm();
+  Object.entries({ name:l.name, addr:l.addr, city:l.town, state:l.addr || l.town ? 'PA' : '', phone:l.phone, email:l.email, notes:l.memo }).forEach(([k, v]) => { const e = document.getElementById('cf-' + k); if (e) e.value = v || ''; });
+}
+
+function ldCard(l, brief) {
+  const late = ldOpen(l) && (l.next || '') <= schedToday(), c = ldCustomer(l), last = (l.notes || [])[(l.notes || []).length - 1], canText = smsPhones(l).length || smsEmails(l).length;
+  const state = l.status === 'won' ? 'Booked ' + fmtDate(l.closed) : l.status === 'lost' ? escHtml(l.why || 'Closed') + ' · ' + fmtDate(l.closed) : (l.status === 'quoted' ? 'Has a price' : l.waiting ? 'Waiting on them' : 'Needs an answer') + ' · ' + ldWhen(l);
+  return `<div class="card" style="padding:12px;margin-bottom:8px;border-left:3px solid ${late ? 'var(--warn)' : ldOpen(l) ? 'var(--accent)' : 'var(--border)'}">
+    <div class="flex-between" style="gap:8px;align-items:flex-start"><div style="min-width:0">
+      <div style="font-weight:700;font-size:15px">${escHtml(ldLabel(l))}</div>
+      <div style="font-size:13px;color:var(--text-dim)">${escHtml([l.want, l.town, l.price].filter(Boolean).join(' · '))}</div></div>
+      <span class="badge" style="flex-shrink:0;background:${late ? 'var(--warn-bg)' : 'var(--bg-input)'};color:${late ? 'var(--warn)' : 'var(--text-dim)'}">${state}</span></div>
+    ${brief ? '' : `${l.memo ? `<div style="font-size:13px;margin-top:6px;white-space:pre-line">${escHtml(l.memo)}</div>` : ''}
+      <div style="font-size:11px;color:var(--text-muted);margin-top:4px">${escHtml(['Came in ' + fmtDateFull(l.date), l.src, last && last.t + ' ' + fmtDate(last.d)].filter(Boolean).join(' · '))}</div>
+      ${c ? `<div style="font-size:12px;color:var(--accent);margin-top:4px;cursor:pointer" onclick="navigateTo('customers');detailCustomerId='${escHtml(custIdStr(c))}';renderCurrentPage()">Already a customer: ${escHtml(c.Name || c.name)} ›</div>` : ''}`}
+    <div class="flex-row gap-6" style="flex-wrap:wrap;margin-top:8px">
+      ${ldOpen(l) ? `${canText ? `<button class="btn primary sm" onclick="ldText('${l.id}')">💬 ${l.status === 'quoted' ? 'Check in' : 'Answer'}</button>` : ''}
+        ${smsPhones(l).length ? `<button class="btn secondary sm" onclick="ldCall('${l.id}')">📞 Call</button>` : ''}
+        ${l.status === 'new' ? `<button class="btn secondary sm" onclick="ldPrice('${l.id}')">Gave a price</button>` : ''}
+        <button class="btn success sm" onclick="ldWon('${l.id}')">Booked</button>
+        ${late ? `<button class="btn ghost sm" onclick="ldLater('${l.id}',1)">Tomorrow</button>` : ''}
+        <button class="btn ghost sm" onclick="ldLostAsk('${l.id}')">No</button>`
+      : `${l.status === 'won' && !c ? `<button class="btn primary sm" onclick="ldToCustomer('${l.id}')">+ Add to customers</button>` : ''}<button class="btn ghost sm" onclick="ldReopen('${l.id}')">Reopen</button>`}
+      ${brief ? '' : `<button class="btn ghost sm" onclick="ldForm('${l.id}')">Edit</button>`}</div></div>`;
+}
+// on Today: only the people due for a call back
+function ldTodayHtml() {
+  const d = ldDue(); if (!d.length) return '';
+  return `<div class="section-label" style="color:var(--warn)">📞 Get back to (${d.length})</div>${d.slice(0, 5).map(l => ldCard(l, true)).join('')}${d.length > 5 ? `<button class="btn secondary sm" onclick="navigateTo('callers')">See all ${d.length}</button>` : ''}`;
+}
+// where they come from, this year: counts only
+function ldStats() {
+  const Y = schedToday().slice(0, 4), L = ldAll().filter(l => String(l.date).slice(0, 4) === Y); if (!L.length) return '';
+  const tab = (title, key) => { const m = {}; L.forEach(l => { const k = l[key] || 'Not filled in'; (m[k] = m[k] || [0, 0])[0]++; if (l.status === 'won') m[k][1]++; });
+    return `<div style="font-weight:700;font-size:13px;margin:8px 0 2px">${title}</div>${Object.entries(m).sort((a, b) => b[1][0] - a[1][0]).map(([k, n]) => `<div class="flex-between" style="font-size:13px;padding:4px 0;border-top:1px solid var(--border)"><span>${escHtml(k)}</span><span style="color:var(--text-dim)">${n[0]} in, ${n[1]} booked</span></div>`).join('')}`; };
+  return `<div class="section-label">${Y} so far: ${L.length} in, ${L.filter(l => l.status === 'won').length} booked</div><div class="card" style="padding:8px 12px">${tab('How they found you', 'src')}${tab('What they wanted', 'want')}</div>`;
+}
+function ldList() {
+  const el = document.getElementById('ld-list'); if (!el) return;
+  const q = ldFind.toLowerCase().trim(), dg = q.replace(/\D/g, ''), t = { open:ldOpen, won:l => l.status === 'won', lost:l => l.status === 'lost' }[ldTab];
+  const list = ldAll().filter(t).filter(l => !q || [l.name, l.want, l.town, l.addr, l.memo].join(' ').toLowerCase().includes(q) || (dg.length > 2 && String(l.phone || '').replace(/\D/g, '').includes(dg)))
+    .sort((a, b) => ldTab === 'open' ? (a.next || '').localeCompare(b.next || '') || a.date.localeCompare(b.date) : (b.closed || '').localeCompare(a.closed || ''));
+  el.innerHTML = list.map(l => ldCard(l)).join('') || `<div class="card"><p style="color:var(--text-dim);margin:0">${q ? 'Nothing matches that.' : { open:'Nobody waiting. When someone new calls or texts, tap + New caller.', won:'Nobody booked from this list yet.', lost:'Nothing here.' }[ldTab]}</p></div>`;
+}
+function renderCallers() {
+  const el = document.getElementById('page-callers'); if (!el) return;
+  const A = ldAll(), n = { open:A.filter(ldOpen).length, won:A.filter(l => l.status === 'won').length, lost:A.filter(l => l.status === 'lost').length };
+  el.innerHTML = `<div class="flex-between" style="gap:8px;margin-bottom:6px"><h1 style="margin:0">New callers</h1><button class="btn primary" onclick="ldForm()">+ New caller</button></div>
+    <p style="font-size:13px;color:var(--text-dim);margin-bottom:12px">People asking about work who aren't customers yet. Anyone due for a call back also shows on Today.</p>
+    <div class="filter-pills">${[['open', 'Open'], ['won', 'Booked'], ['lost', 'No']].map(([k, l]) => `<button class="${ldTab === k ? 'active' : ''}" onclick="ldTab='${k}';renderCallers()">${l} <span style="opacity:.7;font-size:9px">${n[k]}</span></button>`).join('')}</div>
+    ${A.length > 5 ? `<div class="search-bar"><input type="search" placeholder="Find a name, number or town" value="${escHtml(ldFind)}" oninput="ldFind=this.value;ldList()"></div>` : ''}
+    <div id="ld-list"></div>${ldStats()}`;
+  ldList();
+}
+
 // ══════════ ADD-ON OFFERS ══════════
 // Who could be offered what: lawn customers without a service, ranked by where you are already going, what is in season,
 // and (for lime) what their soil test says. Texting uses the same tap-to-text as the call-ahead messages.
@@ -6542,7 +6722,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-24-c';
+var APP_BUILD = '2026-12-25-a';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
