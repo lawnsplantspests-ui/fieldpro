@@ -459,6 +459,7 @@ a.btn{text-decoration:none}
       <div id="page-sync" class="page"></div>
       <div id="page-history" class="page"></div>
       <div id="page-record" class="page"></div>
+      <div id="page-checks" class="page"></div>
       <div id="page-ponds" class="page"></div>
       <div id="page-aquaticid" class="page"></div>
       <div id="page-soil" class="page st-page"></div>
@@ -979,6 +980,7 @@ function renderCurrentPage() {
       case 'equipment': renderEquipment(); break;
       case 'costs': renderCosts(); break;
       case 'buy': renderBuy(); break;
+      case 'checks': renderChecks(); break;
       case 'quote': renderQuote(); break;
     }
     // Render any pending bait station maps
@@ -1036,6 +1038,11 @@ function renderLogs() {
           <div class="hub-tile-emoji">📄</div>
           <div class="hub-tile-label">Treatment record</div>
           <div class="hub-tile-sub">Print or send one customer's treatments for any dates</div>
+        </button>
+        <button class="hub-tile" onclick="navigateTo('checks')">
+          <div class="hub-tile-emoji">✅</div>
+          <div class="hub-tile-label">Records check</div>
+          <div class="hub-tile-sub">Find pesticide entries missing an EPA number, amount, address or product</div>
         </button>
         <a class="hub-tile" href="https://lawnsplantspests-ui.github.io/lpp-log/" target="_blank" rel="noopener">
           <div class="hub-tile-emoji">🧪</div>
@@ -6886,7 +6893,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-26-a';
+var APP_BUILD = '2026-12-26-b';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
@@ -8194,6 +8201,95 @@ function recShare() {
   const dl = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); };
   if (navigator.canShare && navigator.canShare({ files:[file] })) navigator.share({ files:[file], title:name.replace(/\.pdf$/, '') }).catch(e => { if (!e || e.name !== 'AbortError') dl(); });
   else dl();
+}
+
+// ══════════ RECORDS CHECK (what the application log is missing) ══════════
+// Reads the LPP Log month tabs and changes nothing. Checks pesticide entries for what 7 Pa. Code 128.35(a) asks for:
+// date, customer name and address, brand name, EPA number, amount used, rate. The log does not send FieldPro the
+// applicator or cert number, so those two aren't checked and the page says so. (Built Dec 26 2026.)
+let chkYear = '', chkState = { busy:false, err:'', year:'', rows:null };
+const CHK_KIND = {
+  product: ['No product name', 'Add the brand name from the container.'],
+  epa: ['No EPA number', 'Copy it from the label on the container.'],
+  used: ['Amount of product not recorded', 'Blank, or it only gives gallons of finished mix. The record needs how much of the product itself was used.'],
+  rate: ['No rate', 'Add the rate you applied it at.'],
+  name: ['No customer name', 'Logged under "Bees" with no name in the notes.'],
+  addr: ['No address', 'Not on the entry, and no customer with exactly this name has a street address on file.'],
+  date: ["Date can't be read", 'Use month/day/year.'] };
+// Product, EPA number and Total Used list the products in the same order, joined by ' + '; a blank first one leaves '+ next'
+const chkSplit = s => String(s || '').replace(/^\s*\+\s/, ' + ').split(' + ').map(x => x.trim());
+function chkEntry(e) {   // [[kind, product]] for one entry, or null when no pesticide was put down
+  const p = chkSplit(e.product), epa = chkSplit(e.epa), used = chkSplit(e.totalUsed), n = p.length, out = [];
+  if (!String(e.product || '').trim()) {
+    if (/fertiliz|lime|bacteria|aeration|seed/i.test(e.service || '')) return null;
+    out.push(['product', ''], ['epa', '']);
+    if (!/\d/.test(e.totalUsed || '')) out.push(['used', '']);
+  } else {
+    const parts = {}; costParts(e).forEach(u => { parts[u[0]] = u; });
+    let pest = 0;
+    p.forEach((name, i) => {
+      const x = epa.length === n ? epa[i] : (n === 1 ? String(e.epa || '') : ''), plain = !/ w\/|protego|dimension|prodiamine/i.test(name);
+      if (/^N\/A/i.test(x) || (!x && plain && /fertilizer|bacteria|lime\b|\b\d{1,2}-\d{1,2}-\d{1,2}\b/i.test(name))) return;
+      pest++;
+      if (!/^\d+-\d+/.test(x)) out.push(['epa', name]);
+      const a = used.length === n ? used[i] : (n === 1 ? String(e.totalUsed || '') : ''), u = parts[name];
+      if (!/\d/.test(a) || (u && u[3] === 'mix')) out.push(['used', name]);
+    });
+    if (!pest) return null;
+  }
+  if (!String(e.rate || '').trim()) out.push(['rate', '']);
+  if (!logDateToIso(e.date)) out.push(['date', '']);
+  const extra = String(e.notes || '').split('|').slice(1).filter(t => !/gallons sprayed|dbh treated/i.test(t)).join(' ');
+  if (recCatchAll(e.customer) && !/[a-z]{2,}/i.test(extra)) out.push(['name', '']);
+  if (!String(e.siteAddress || '').trim() && !/\d+\s+\w+/.test(recCatchAll(e.customer) ? extra : '')) {
+    const c = STATE.customers.find(x => nameKey(x.Name || x.name) === nameKey(e.customer));
+    if (!c || !/\d/.test(c.Address || c.address || '')) out.push(['addr', '']);
+  }
+  return out;
+}
+function chkRun(year) {
+  chkYear = year; chkState = { busy:true, err:'', year, rows:null }; renderChecks();
+  lppPost({ action:'getLogTabs' }).then(d => {
+    const need = (d.tabs || []).filter(t => new RegExp('^[A-Z][a-z]{2}_' + year + '$').test(t));
+    // every month has to load, or a missing month would look clean
+    return Promise.all(need.map(tab => lppPost({ action:'getLog', tab }).then(r => { LOGFULL[tab] = r.entries || []; return LOGFULL[tab].map(e => Object.assign({ tab }, e)); })));
+  }).then(all => { if (chkState.year === year) { chkState.rows = [].concat(...all); chkState.busy = false; } })
+    .catch(e => { if (chkState.year === year) { chkState.busy = false; chkState.err = (e && e.message) || 'Could not reach the LPP Log'; } })
+    .then(() => { if (chkState.year === year && currentPage === 'checks') renderChecks(); });
+}
+function chkGroups(rows) {
+  const G = {}; let pest = 0, bad = 0;
+  rows.forEach(e => {
+    const f = chkEntry(e); if (!f) return;
+    pest++; if (f.length) bad++;
+    f.forEach(([k, name]) => { const key = k + '|' + name.toLowerCase(), g = G[key] = G[key] || { k, name, rows:[] }; g.rows.push(e); });
+  });
+  const ord = Object.keys(CHK_KIND);
+  return { pest, bad, list:Object.values(G).sort((a, b) => ord.indexOf(a.k) - ord.indexOf(b.k) || b.rows.length - a.rows.length) };
+}
+const chkRow = e => { const m = /_(\d+)$/.exec(e.id || ''); return e.tab + ' tab' + (m ? ', row ' + (+m[1] + 1) : ''); };   // the backend numbers entries from the row under the headers
+function renderChecks() {
+  const el = document.getElementById('page-checks'); if (!el) return;
+  const t = schedToday(), Y = +t.slice(0, 4);
+  if (!chkYear) chkYear = String(t.slice(5, 7) < '03' ? Y - 1 : Y);   // in January and February last year's records are the ones to finish
+  if (chkState.year !== chkYear && apiLoaded) { chkRun(chkYear); return; }
+  const X = chkState.rows && chkGroups(chkState.rows);
+  el.innerHTML = `<button class="btn ghost sm" onclick="navigateTo('logs')" style="margin-bottom:14px">← Logs</button>
+    <h1>Records check</h1>
+    <p style="font-size:13px;color:var(--text-dim);margin-bottom:12px">Finds pesticide entries missing something Pennsylvania asks for. It only reads the LPP Log.</p>
+    <div class="filter-pills">${[Y, Y - 1, Y - 2].map(y => `<button class="${chkYear === String(y) ? 'active' : ''}" onclick="chkRun('${y}')">${y}</button>`).join('')}</div>
+    ${chkState.busy ? '<div class="card"><p style="color:var(--text-dim);margin:0">⏳ Reading the LPP Log…</p></div>' : ''}
+    ${chkState.err ? `<div class="card"><p style="color:var(--warn);margin:0 0 8px">The log didn't load, so nothing was checked: ${escHtml(chkState.err)}</p><button class="btn secondary sm" onclick="chkRun('${chkYear}')">Try again</button></div>` : ''}
+    ${!X && !chkState.busy && !chkState.err ? '<div class="card"><p style="color:var(--text-dim);margin:0">The LPP Log has not been read yet.</p></div>' : ''}
+    ${X ? `<div class="card mb-8"><div style="font-size:20px;font-weight:700">${!X.pest ? 'No pesticide entries for ' + chkYear : X.bad ? X.bad + ' of ' + X.pest + ' need something' : 'All ' + X.pest + ' look complete'}</div>
+      <div style="font-size:13px;color:var(--text-dim);line-height:1.5">Fertilizer, lime and pond bacteria aren't counted. Your name and certification number aren't checked here.</div>
+      ${X.bad ? '<div style="font-size:13px;margin-top:6px;line-height:1.5">Fix them in the LPP Log Google Sheet. Each one shows its tab and row. Only fill in what you know is right.</div><button class="btn secondary sm" style="margin-top:8px" onclick="chkRun(chkYear)">Check again</button>' : ''}</div>
+    ${X.list.map(g => `<div class="card mb-8" style="border-left:4px solid var(--warn)">
+      <div class="flex-between" style="gap:10px;align-items:flex-start"><div style="min-width:0"><div style="font-weight:700">${CHK_KIND[g.k][0]}</div>${g.name ? `<div style="font-size:13px">${escHtml(recClean(g.name))}</div>` : ''}</div>
+        <div style="font-weight:700;color:var(--warn);white-space:nowrap">${g.rows.length} ${g.rows.length === 1 ? 'entry' : 'entries'}</div></div>
+      <div style="font-size:12px;color:var(--text-dim);margin-top:4px">${CHK_KIND[g.k][1]}</div>
+      <details style="margin-top:8px"${g.rows.length < 4 ? ' open' : ''}><summary style="font-size:13px;cursor:pointer">Show ${g.rows.length === 1 ? 'it' : 'them'}</summary>
+        ${g.rows.map(e => `<div style="font-size:13px;padding:6px 0;border-top:1px solid var(--border)"><b>${escHtml(e.customer)}</b> · ${escHtml(e.date || 'no date')}<br><span style="font-size:12px;color:var(--text-dim)">${escHtml(shortSvc(e.service))} · ${escHtml(chkRow(e))}</span></div>`).join('')}</details></div>`).join('')}` : ''}`;
 }
 
 // ══════════ HISTORY ══════════
