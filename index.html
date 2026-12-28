@@ -1678,7 +1678,7 @@ const MIX_RATES = [
  {ty:'insect',n:'Tengard SFR',ai:'Permethrin 36.8%',epa:'70506-6',t:'Ants / fleas / ticks / surface',b:'1.75 oz / gal',notes:'Label: 1⅔ fl oz/gal (0.5%) on outside walls and surfaces. Lawns are 0.4–0.8 fl oz per 1,000 sq ft in 4–25 gal of water. Toxic to bees & fish — not near water. Dedicated pest backpack.',warn:1},
  {ty:'insect',n:'Permethrin 36.8% (liquid)',ai:'Permethrin 36.8%',epa:'check jug',t:'Ants / fleas / ticks / mosquitoes',b:'0.5–1 fl oz / gal',notes:'Number not confirmed: read it off the jug. Dedicated pest backpack. Toxic to fish.',warn:1},
  {ty:'insect',n:'Talstar G Granular',ai:'Bifenthrin 0.2%',epa:'279-3168',t:'Ants / surface insects',g:'2.3 lbs / 1000 band',notes:'Apply 10 ft out from foundation. Water in lightly.'},
- {ty:'insect',n:'Imidacloprid 2% (Imicide HP)',ai:'Imidacloprid 2%',epa:'check jug',t:'Scale / aphids / borers / whitefly',s:'1–2 oz / inch DBH',sl:'tree inject',notes:'Number not confirmed: read it off the jug. Imicide HP is a 10% tree injection (7946-25), not a 2% drench. Soil drench or basal bark. Best applied spring for uptake.'},
+ {ty:'insect',n:'Quali-Pro Imidacloprid 2F',ai:'Imidacloprid 21.8% (2 lb per gal)',epa:'53883-514',t:'Scale / aphids / lace bugs / lanternfly / borers',s:'0.1–0.2 fl oz / inch DBH',sl:'tree drench',notes:'Trees: 0.1–0.2 fl oz per inch of trunk. 0.3–0.4 only for ash borer, birch or alder borer and longhorned beetles in trunks over 15 in. Shrubs: 0.1–0.2 fl oz per foot of height. Drench around the base in at least 10 gal of water per 1,000 sq ft, keep moist 7–10 days, not on soaked or frozen soil. Can take 60 days to work. NEVER on linden or basswood. Only after all petals have fallen, never while bees are foraging. Yearly max 25.6 fl oz per acre, counting Protego grub control. Lanternfly: carry the 2(ee) bulletin with the label.',warn:1},
  {ty:'insect',n:'Hexygon DF',ai:'Hexythiazox 50%',epa:'10163-240',t:'Mites',s:'1–2 oz / 100 gal',sl:'100-gal mix',notes:'Landscape plants: 1–2 oz per 100 gal, or 3–6 oz/acre (10163-251 label). EPA lists 10163-240 as inactive. Check the jug. Rotate miticide classes.'},
  {ty:'insect',n:'Forbid 4F',ai:'Spiromesifen 45.2%',epa:'432-1279',t:'Mites',s:'2–4 fl oz / 100 gal',sl:'100-gal mix',notes:'Rotate class. Do not apply above 90°F.',warn:1},
  {ty:'insect',n:'Avid 0.15EC',ai:'Abamectin 0.15%',epa:'100-896',t:'Spider mites',s:'4–8 fl oz / 100 gal',sl:'100-gal mix',notes:'Mites: 4 fl oz per 100 gal. Leafminers, aphids, thrips, whiteflies: 8. Use 8–16 fl oz per acre. Translaminar.'},
@@ -6621,7 +6621,7 @@ const QUOTE_DEFAULTS = {
   pestVisit:70, pestInclLf:250, pestPerExtraLf:0.2, pestVisits:7,
   mosqVisit:125, mosqVisits:5,
   tsBase:60, tsPerKBeds:40, tsRounds:4,
-  dbhPerInch:6, dbhMin:85,
+  dbhPerInch:6, dbhMin:35,   // Devon, Dec 28 2026: small trees start around $35, big ones $150 or more
   nestFirst:225, nestExtra:100,
   bareBase:90, barePerK:15,
   soilTest:25, prepayPct:5, roundTo:1,
@@ -6634,7 +6634,7 @@ const QUOTE_LABELS = [
   ['Perimeter pest', [['pestVisit','Per visit $'],['pestInclLf','Linear ft included'],['pestPerExtraLf','Per extra linear ft $'],['pestVisits','Visits a year']]],
   ['Mosquito', [['mosqVisit','Per visit $'],['mosqVisits','Visits a year']]],
   ['Tree & shrub (beds)', [['tsBase','Base per round $'],['tsPerKBeds','Per 1,000 sq ft of beds $'],['tsRounds','Rounds a year']]],
-  ['Tree injection / systemic (DBH)', [['dbhPerInch','Per inch DBH $'],['dbhMin','Minimum per tree $']]],
+  ['Tree soil drench (DBH)', [['dbhPerInch','Per inch DBH $'],['dbhMin','Minimum per tree $']]],
   ['Wasp / hornet nests', [['nestFirst','First nest $'],['nestExtra','Each extra nest $']]],
   ['Bare ground / right of way', [['bareBase','Base $'],['barePerK','Per 1,000 sq ft $']]],
   ['Other', [['soilTest','Soil test $'],['prepayPct','Prepay discount %'],['roundTo','Round prices to the nearest $']]],
@@ -6649,10 +6649,32 @@ function quoteRecord(create) {
 function quoteCfg() {
   const r = quoteRecord(false), cfg = Object.assign({}, QUOTE_DEFAULTS, (r && r.cfg) || {});
   if (+cfg.lawnMin === 65) cfg.lawnMin = 70; // Dec 9 2026: lawn minimum raised from the old $65 starting number
+  if (+cfg.dbhMin === 85 && !cfg.v) cfg.dbhMin = 35; // Dec 28 2026: tree minimum was a guess; prices saved after this carry v:2, so a typed 85 stays 85
   return cfg;
 }
 function quoteRound(v, cfg) { const step = +cfg.roundTo > 0 ? +cfg.roundTo : 1; return Math.round(v / step) * step; }
-function quoteTrees(s) { return String(s || '').split(/[,\s]+/).map(Number).filter(n => n > 0); }
+function quoteTreeBits(s) { return String(s || '').toLowerCase().replace(/\s*[x×*]\s*/g, 'x').replace(/["”]/g, ' ').replace(/([\d\s])in(ch(es)?)?\b/g, '$1 ').split(/[,;\s]+/).filter(Boolean); }
+// "12, 18" = two trees. "3x8" = three trees, 8 inches each. Returns [{n, d}].
+function quoteTrees(s) {
+  return quoteTreeBits(s).map(p => { const m = /^(?:(\d+)x)?(\d*\.?\d+)$/.exec(p); return m ? { n:m[1] ? +m[1] : 1, d:+m[2] } : null; }).filter(x => x && x.n > 0 && x.d > 0);
+}
+// Quali-Pro Imidacloprid 2F label (53883-514): 0.1-0.2 fl oz per inch DBH; 0.3-0.4 only for listed borers in trunks over 15 in;
+// 1.6 pt (25.6 fl oz) per acre per year from every imidacloprid product on that ground.
+const DRENCH_LO = 0.1, DRENCH_HI = 0.2, DRENCH_ACRE_MAX = 25.6;
+function quoteDrenchHtml(trees) {
+  const inches = trees.reduce((a, t) => a + t.n * t.d, 0); if (!inches) return '';
+  const f = v => String(Math.round(v * 100) / 100), over = inches * DRENCH_HI > DRENCH_ACRE_MAX, big = trees.some(t => t.d > 15);
+  return `<div id="q-drench" style="margin-top:12px;padding:10px 12px;border-radius:8px;background:var(--bg-input);font-size:12.5px;line-height:1.5">
+    <strong>Imidacloprid for these trees: ${f(inches * DRENCH_LO)} to ${f(inches * DRENCH_HI)} fl oz</strong> (${f(inches)} inches of trunk at 0.1 to 0.2 fl oz an inch). This part is not copied to the customer.
+    <ul style="margin:6px 0 0;padding-left:18px">
+      <li${over ? ' style="color:var(--warn);font-weight:600"' : ''}>The yearly limit is 25.6 fl oz per acre. ${over ? 'The high end goes over that on one acre: use the low rate or split it over more ground.' : 'On a lot under an acre the limit is smaller.'}</li>
+      <li>A lawn that gets Protego grub control has already used about 87% of the limit on that ground.</li>
+      <li>Never on linden or basswood. Only after all the petals have fallen.</li>
+      ${big ? '<li>Trunks over 15 inches: 0.3 to 0.4 fl oz an inch is only for ash borer, birch or alder borer and longhorned beetles.</li>' : ''}
+      <li>For lanternfly, have the 2(ee) bulletin with you along with the label.</li>
+    </ul></div>`;
+}
+function quoteAddAround(v) { const c = parseFloat(v); if (!(c > 0)) return; quoteIn.trees = (quoteIn.trees ? quoteIn.trees + ', ' : '') + Math.round(c / Math.PI * 10) / 10; quoteIn.pick.DBH = true; renderQuote(); }
 
 function quoteLines() {
   const cfg = quoteCfg(), q = quoteIn, k = (+q.lawn || 0) / 1000, bk = (+q.beds || 0) / 1000, lf = +q.lf || 0, out = [], miss = [];
@@ -6679,8 +6701,8 @@ function quoteLines() {
   if (q.pick.TS) { if (!bk) miss.push('bed sq ft'); else add('Tree & shrub care', +cfg.tsBase + +cfg.tsPerKBeds * bk, +cfg.tsRounds, `${cfg.tsRounds} rounds`); }
   if (q.pick.DBH) {
     const t = quoteTrees(q.trees);
-    if (!t.length) miss.push('tree DBH');
-    else t.forEach((d, i) => add(`Tree injection, tree ${i + 1} (${d}" DBH)`, Math.max(+cfg.dbhMin, +cfg.dbhPerInch * d), 1));
+    if (!t.length) miss.push('tree DBH'); else if (t.length < quoteTreeBits(q.trees).length) miss.push('a tree size that could not be read (use numbers like 12, 18, 3x8)');
+    else t.forEach(({ n, d }) => { const each = R(Math.max(+cfg.dbhMin, +cfg.dbhPerInch * d)); add(n > 1 ? `Tree soil drench, ${n} trees with ${d}" trunks` : `Tree soil drench, ${d}" trunk`, each * n, 1, n > 1 ? `${quoteMoney(each)} a tree` : ''); });
   }
   if (q.pick.NEST) { const n = Math.max(1, +q.nests || 1); add(`Wasp / hornet nest${n > 1 ? 's' : ''}`, +cfg.nestFirst + (n - 1) * +cfg.nestExtra, 1, n > 1 ? `${n} nests` : ''); }
   if (q.pick.BARE) { if (!k) miss.push('area sq ft (uses the lawn box)'); else add('Bare ground / right of way', +cfg.bareBase + +cfg.barePerK * k, 1); }
@@ -6692,14 +6714,14 @@ function quotePick(key) { quoteIn.pick[key] = !quoteIn.pick[key]; renderQuote();
 function quoteLoadCustomer(cid) {
   quoteIn.cid = cid;
   const c = (STATE.customers || []).find(x => String(x.ID || x.id) === String(cid));
-  if (c) { quoteIn.lawn = c.SqFt_Lawn || c.turfSqft || ''; quoteIn.beds = c.SqFt_PHC || c.bedsSqft || ''; quoteIn.lf = c.SqFt_Pest || c.perimeterLf || ''; }
+  if (c) { quoteIn.lawn = c.SqFt_Lawn || c.turfSqft || ''; quoteIn.beds = c.SqFt_PHC || c.bedsSqft || ''; quoteIn.lf = c.SqFt_Pest || c.perimeterLf || ''; quoteIn.trees = plantGroups(cid).filter(t => t.kind !== 'bed' && t.dbh > 0).map(t => (t.count > 1 ? t.count + 'x' : '') + t.dbh).join(', '); }
   renderQuote();
 }
 function quoteClear() { quoteIn = { cid:'', lawn:'', beds:'', lf:'', trees:'', nests:1, pick:{ LAWN:true }, grub:true, showSettings:quoteIn.showSettings }; renderQuote(); }
 function quoteSaveCfg() {
   const r = quoteRecord(true), cfg = {};
   Object.keys(QUOTE_DEFAULTS).forEach(key => { const el = document.getElementById('qs-' + key); if (el && el.value !== '') cfg[key] = +el.value; });
-  r.cfg = cfg; saveState(); alert('Price settings saved.'); renderQuote();
+  cfg.v = 2; r.cfg = cfg; saveState(); alert('Price settings saved.'); renderQuote();
 }
 function quoteResetCfg() {
   if (!confirm('Put every quote price back to the starting numbers?')) return;
@@ -6724,7 +6746,7 @@ function renderQuote() {
   const el = document.getElementById('page-quote'); if (!el) return;
   const q = quoteIn, { lines, miss, cfg } = quoteLines();
   const custs = (STATE.customers || []).slice().sort((a, b) => String(a.Name || a.name || '').localeCompare(String(b.Name || b.name || '')));
-  const T = [['LAWN','Lawn program'],['LIME','Lime'],['AOS','Aeration & seed'],['NUT','Nutsedge'],['SOIL','Soil test'],['PEST','Perimeter pest'],['MOSQ','Mosquito'],['TS','Tree & shrub'],['DBH','Tree injection (DBH)'],['NEST','Wasp / hornet nest'],['BARE','Bare ground']];
+  const T = [['LAWN','Lawn program'],['LIME','Lime'],['AOS','Aeration & seed'],['NUT','Nutsedge'],['SOIL','Soil test'],['PEST','Perimeter pest'],['MOSQ','Mosquito'],['TS','Tree & shrub'],['DBH','Tree soil drench (DBH)'],['NEST','Wasp / hornet nest'],['BARE','Bare ground']];
   const inp = (id, label, val, ph, field) => `<div class="input-group"><label>${label}</label><input type="number" inputmode="decimal" id="${id}" value="${escHtml(String(val ?? ''))}" placeholder="${ph}" onchange="quoteSet('${field}', this.value)"></div>`;
   const total = lines.reduce((s, l) => s + l.per * l.visits, 0), pre = quoteRound(total * (1 - (+cfg.prepayPct || 0) / 100), cfg);
   const lawn = lines.find(l => l.prod > 0);
@@ -6750,7 +6772,8 @@ function renderQuote() {
         ${inp('q-lawn', 'Lawn (sq ft)', q.lawn, 'e.g. 10000', 'lawn')}
         ${inp('q-beds', 'Beds / shrubs (sq ft)', q.beds, 'e.g. 800', 'beds')}
         ${inp('q-lf', 'Perimeter (linear ft)', q.lf, 'e.g. 200', 'lf')}
-        <div class="input-group"><label>Tree DBH (inches, comma between trees)</label><input type="text" id="q-trees" value="${escHtml(q.trees)}" placeholder="e.g. 12, 18" onchange="quoteSet('trees', this.value)"></div>
+        <div class="input-group"><label>Tree DBH, inches (3x8 = three 8-inch trees)</label><input type="text" id="q-trees" value="${escHtml(q.trees)}" placeholder="e.g. 12, 18, 3x8" onchange="quoteSet('trees', this.value)"></div>
+        ${q.pick.DBH ? `<div class="input-group"><label>Or tape around the trunk, inches</label><input type="number" inputmode="decimal" id="q-around" placeholder="adds a tree" onchange="quoteAddAround(this.value)"></div>` : ''}
         ${q.pick.NEST ? inp('q-nests', 'Number of nests', q.nests, '1', 'nests') : ''}
       </div>
       <div style="font-weight:600;margin:12px 0 6px">Treatments</div>
@@ -6760,6 +6783,7 @@ function renderQuote() {
     <div class="card">
       ${miss.length ? `<p style="color:var(--warn);font-size:13px">Fill in: ${escHtml(miss.join(', '))}</p>` : ''}
       ${table}
+      ${q.pick.DBH ? quoteDrenchHtml(quoteTrees(q.trees)) : ''}
       <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
         <button class="btn primary sm" onclick="quoteCopy()">Copy estimate for the customer</button>
         <button class="btn sm" onclick="quoteClear()">Clear</button>
@@ -7080,7 +7104,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-28-a';
+var APP_BUILD = '2026-12-28-b';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
