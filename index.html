@@ -450,6 +450,7 @@ a.btn{text-decoration:none}
       <div id="page-reviews" class="page"></div>
       <div id="page-callers" class="page"></div>
       <div id="page-buy" class="page"></div>
+      <div id="page-timing" class="page"></div>
       <div id="page-replies" class="page"></div>
       <div id="page-planner" class="page"></div>
       <div id="page-routes" class="page"></div>
@@ -867,6 +868,7 @@ const NAV_MORE = [
   { key:'products',  label:'Products',   emoji:'🧪' },
   { key:'equipment', label:'Equipment',  emoji:'🚜' },
   { key:'mixrates',  label:'Mix Rates',  emoji:'💧' },
+  { key:'timing',    label:'Timing',     emoji:'🐛' },
   { key:'costs',     label:'Costs',      emoji:'💲' },
   { key:'buy',       label:'To buy',     emoji:'🛒' },
   { key:'quote',     label:'Quote',      emoji:'🧾' },
@@ -980,6 +982,7 @@ function renderCurrentPage() {
       case 'equipment': renderEquipment(); break;
       case 'costs': renderCosts(); break;
       case 'buy': renderBuy(); break;
+      case 'timing': renderTiming(); break;
       case 'checks': renderChecks(); break;
       case 'quote': renderQuote(); break;
     }
@@ -1000,6 +1003,7 @@ function renderLibrary() {
     { key:'mixrates',  label:'Mix Rates',  emoji:'💧', sub:'Rates by rig — Z-Spray & backpack' },
     { key:'aquaticid', label:'Aquatic ID', emoji:'🌿', sub:'Pond plant & algae lookup' },
     { key:'soil',      label:'Soil',       emoji:'🧪', sub:'Soil test reference' },
+    { key:'timing',    label:'Pest timing', emoji:'🐛', sub:'When pests show up, by how warm the year is' },
     { key:'equipment', label:'Equipment',  emoji:'🚜', sub:'Parts numbers, serials & service specs' },
     { key:'ponds',     label:'Ponds',      emoji:'🌊', sub:'Customer pond setup' },
   ];
@@ -1201,7 +1205,7 @@ function renderWorkboard() {
       </div>`;
     }).join('')
       : `<div class="card"><p style="margin:0 0 8px;color:var(--text-dim)">No route for today.</p><button class="btn secondary sm" onclick="navigateTo('schedule')">Plan days of work</button></div>`);
-    body += eqTodayHtml();
+    body += ptTodayHtml() + eqTodayHtml();
     const lateAll = S.items.filter(i => i.status === 'late' && match(i)).sort(ord);
     if (lateAll.length) body += `<div class="section-label" style="color:var(--overdue)">⚠ Late anywhere (${lateAll.length})</div>${lateAll.slice(0, 10).map(row).join('')}${lateAll.length > 10 ? `<div style="font-size:12px;color:var(--text-dim)">…and ${lateAll.length - 10} more on the Late tab.</div>` : ''}`;
   } else if (tab.key === 'ponds') {
@@ -5347,6 +5351,189 @@ function wxEnsure() {
   }
 }
 
+// ══════════ PEST TIMING (heat units) ══════════
+// Heat units = growing degree days: base 50°F, simple average, 95°F cap, counted from January 1. That is how the University of
+// Maryland Extension Pest Predictive Calendar counts, and every number below is from that table (o = Ohio State data in it,
+// l = Liu et al. 2020 in it). Crabgrass uses its forsythia full bloom number plus Penn State Extension's dates.
+// Highs and lows are read from the Middletown airport weather station (NOAA data through ACIS: free, no account), then the
+// forecast, then the average day. The three dates are the second earliest, middle and second latest of 2015-2026 at that station.
+// No billbug or chinch bug line: no published number was found, so none was made up.
+const PT_STATION = 'MDTthr';
+const PT_DAY = [0.0,0.0,0.0,0.0,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.1,0.1,0.1,0.1,0.1,0.2,0.2,0.3,0.3,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.5,0.6,0.7,0.8,0.9,0.9,1.0,1.1,1.1,1.1,1.2,1.3,1.3,1.3,1.3,1.3,1.2,1.2,1.2,1.2,1.2,1.3,1.5,1.7,1.7,1.8,2.0,2.2,2.4,2.5,2.7,2.7,2.8,3.1,3.4,4.0,4.5,4.7,5.0,5.4,5.7,5.7,6.0,6.2,6.4,6.6,6.8,7.0,7.0,7.0,6.8,6.7,6.9,6.9,7.4,7.7,8.1,8.3,8.5,8.7,9.1,9.1,9.4,9.7,10.0,10.1,10.2,10.5,10.9,11.1,11.4,11.9,12.2,12.6,12.9,13.3,13.8,14.3,15.0,15.7,16.3,17.0,17.2,17.5,17.8,17.9,18.0,18.2,18.7,19.2,19.6,19.8,20.1,20.2,20.2,20.5,20.7,21.0,21.1,21.2,21.5,22.0,22.5,22.7,22.9,23.2,23.5,23.8,24.1,24.4,24.5,24.6,24.9,25.4,25.9,26.1,26.3,26.4,26.7,26.9,27.2,27.5,27.7,27.9,28.0,28.3,28.6,28.8,28.9,29.0,29.1,29.1,29.1,29.1,29.1,28.9,28.8,28.8,28.8,28.8,28.9,28.9,28.8,28.6,28.5,28.3,28.2,28.1,27.9,27.7,27.8,27.7,27.7,27.6,27.6,27.5,27.4,27.3,27.3,27.3,27.3,27.4,27.5,27.4,27.2,27.0,26.9,26.6,26.4,26.2,26.0,25.8,25.7,25.5,25.3,25.1,24.7,24.3,24.1,24.2,24.2,24.1,24.0,23.9,23.6,23.4,23.1,22.7,22.5,22.3,22.0,21.8,21.6,21.5,21.1,20.8,20.4,20.1,19.8,19.4,19.1,18.8,18.5,18.2,17.8,17.4,17.0,16.6,16.0,15.5,15.0,14.8,14.7,14.4,14.2,13.8,13.3,12.9,12.4,12.0,11.7,11.2,10.5,10.0,9.6,9.4,9.0,8.5,8.0,7.5,7.1,6.7,6.4,6.0,5.8,5.5,5.3,5.4,5.3,5.1,4.6,4.5,4.5,4.5,4.3,4.2,4.0,4.0,3.8,3.5,3.1,2.9,2.6,2.4,2.2,2.1,1.7,1.2,0.9,0.8,0.7,0.6,0.3,0.2,0.2,0.2,0.3,0.2,0.2,0.2,0.1,0.2,0.2,0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.3,0.3,0.3,0.3,0.2,0.2,0.2,0.2,0.1,0.1,0.1,0.1,0.1,0.1,0.1];
+// id, name, heat units, stage, plants, words to match on saved plants, L lawn / T tree & shrub, source, early, usual, late
+const PT_ROWS = [
+  ['crab','Crabgrass pre-emergent',53,'F','Lawns','','L','p','03-25','03-31','04-13'],
+  ['etc','Eastern tent caterpillar',86,'H','Cherry, crabapple','cherry|crab ?apple|apple','T','u','04-01','04-13','04-19'],
+  ['bsm','Boxwood spider mite',141,'H','Boxwood','boxwood','T','u','04-13','04-19','05-02'],
+  ['ssm','Spruce spider mite',179,'H','Spruce, hemlock, arborvitae, juniper','spruce|hemlock|arborvitae|arbor vitae|juniper|cedar|cypress|fir\\b','T','u','04-17','04-24','05-04'],
+  ['bps','Boxwood psyllid',184,'H','Boxwood','boxwood','T','uo','04-17','04-24','05-04'],
+  ['hwa','Hemlock woolly adelgid',197,'H','Hemlock','hemlock','T','u','04-20','04-25','05-05'],
+  ['alb','Azalea lace bug',214,'H','Azalea, rhododendron','azalea|rhodo','T','u','04-21','04-27','05-09'],
+  ['ehs','Elongate hemlock scale',232,'C','Hemlock, spruce, fir','hemlock|spruce|fir\\b','T','u','04-24','04-30','05-11'],
+  ['blm','Boxwood leafminer',249,'A','Boxwood','boxwood','T','u','04-26','05-01','05-12'],
+  ['slf1','Spotted lanternfly',270,'H','Maple, grape, walnut, tree of heaven','maple|grape|walnut|heaven','T','l','04-28','05-05','05-13'],
+  ['anl','Andromeda lace bug',305,'H','Andromeda (pieris)','andromeda|pieris','T','u','05-03','05-08','05-15'],
+  ['pns1','Pine needle scale',307,'C','Pine, spruce','pine|spruce','T','u','05-03','05-08','05-15'],
+  ['gall','Spruce gall adelgids',308,'H','Spruce, Douglas fir','spruce|fir\\b','T','o','05-03','05-08','05-15'],
+  ['lib','Lilac borer',350,'E','Lilac, ash, privet','lilac|\\bash\\b|privet','T','u','05-05','05-10','05-19'],
+  ['spm','Spongy moth',373,'H','Oak and many other trees','oak|birch|linden','T','u','05-07','05-13','05-22'],
+  ['hlm','Holly leafminer',375,'A','American holly','holly|hollies','T','o','05-07','05-13','05-22'],
+  ['eab','Emerald ash borer',421,'A','Ash','\\bash\\b|ash tree','T','u','05-14','05-17','05-25'],
+  ['oys','Oystershell scale',486,'C','Maple, lilac, willow, dogwood','maple|lilac|willow|dogwood','T','uo','05-18','05-20','05-28'],
+  ['wps','White prunicola scale',513,'C','Cherry laurel, lilac, cherry','laurel|lilac|cherry','T','u','05-19','05-22','05-28'],
+  ['eus1','Euonymus scale',522,'C','Euonymus, pachysandra','euonymus|burning bush|pachysandra','T','u','05-19','05-22','05-29'],
+  ['bbb','Bronze birch borer',547,'A','Birch','birch','T','o','05-21','05-24','05-30'],
+  ['plh','Potato leafhopper',603,'V','Red maple and other maples','maple','T','u','05-25','05-27','06-01'],
+  ['bvw','Black vine weevil',607,'A','Yew, rhododendron','yew|taxus|rhodo','T','o','05-25','05-27','06-01'],
+  ['tsm','Twospotted spider mite',627,'H','Many shrubs and flowers, burning bush','burning bush|rose|euonymus','T','o','05-26','05-28','06-02'],
+  ['bag','Bagworm',635,'H','Arborvitae, juniper, spruce, cedar','arborvitae|arbor vitae|juniper|spruce|cedar|cypress|pine|leyland','T','u','05-26','05-28','06-02'],
+  ['txs','Cottony taxus scale',649,'C','Yew, holly','yew|taxus|holly|hollies','T','u','05-27','05-29','06-03'],
+  ['mim','Mimosa webworm',674,'V2','Honeylocust, mimosa','locust|mimosa','T','u','05-28','06-01','06-04'],
+  ['jus','Juniper scale',694,'C','Juniper, cedar, Leyland cypress','juniper|cedar|cypress|leyland','T','u','05-29','06-02','06-04'],
+  ['cms','Crapemyrtle bark scale',724,'C','Crape myrtle','myrtle','T','u','05-31','06-03','06-06'],
+  ['cal','Calico scale',765,'C','Honeylocust, maple, dogwood, magnolia','locust|maple|dogwood|magnolia','T','u','06-03','06-05','06-08'],
+  ['ols','Oak lecanium scale',789,'C','Oak','oak','T','u','06-04','06-07','06-10'],
+  ['rhb','Rhododendron borer',815,'E','Rhododendron','rhodo','T','o','06-05','06-09','06-11'],
+  ['jms1','Japanese maple scale',829,'C','Maple, cherry, dogwood, many others','maple|cherry|dogwood|zelkova|holly','T','u','06-05','06-09','06-12'],
+  ['fww','Fall webworm',829,'H','Many shade trees','cherry|walnut|birch|crab ?apple','T','u','06-05','06-09','06-12'],
+  ['dwb','Dogwood borer',830,'E','Dogwood','dogwood','T','o','06-05','06-09','06-12'],
+  ['cmp','Cottony maple scale',872,'C','Maple','maple','T','u','06-07','06-11','06-14'],
+  ['efl','European fruit lecanium scale',904,'C','Many shade and fruit trees','oak|maple|cherry|apple|pear|plum','T','u','06-08','06-12','06-16'],
+  ['jb','Japanese beetles',1026,'B','Lawns, roses, lindens, birches','rose|linden|birch|crabapple|cherry|grape','L','u','06-15','06-17','06-22'],
+  ['fls','Fletcher scale',1105,'C','Yew, arborvitae','yew|taxus|arborvitae|arbor vitae','T','u','06-17','06-20','06-26'],
+  ['slf2','Spotted lanternfly',1112,'A','Maple, grape, walnut, tree of heaven','maple|grape|walnut|heaven','T','l','06-18','06-20','06-26'],
+  ['ob','Oriental beetles',1147,'B','Lawns','','L','u','06-19','06-22','06-27'],
+  ['ptb','Peachtree borer',1181,'E','Cherry, peach, plum','cherry|peach|plum','T','u','06-20','06-23','06-29'],
+  ['gjb','Green June beetles',1539,'B','Lawns','','L','u','07-04','07-06','07-12'],
+  ['pns2','Pine needle scale, second round',1561,'C','Pine, spruce','pine|spruce','T','u','07-05','07-07','07-12'],
+  ['mgs','Magnolia scale',1938,'C','Magnolia','magnolia','T','o','07-17','07-20','07-25'],
+  ['eus2','Euonymus scale, second round',2235,'C','Euonymus, pachysandra','euonymus|burning bush|pachysandra','T','u','07-27','07-31','08-04'],
+  ['jms2','Japanese maple scale, second round',2508,'C','Maple, cherry, dogwood, many others','maple|cherry|dogwood|zelkova|holly','T','u','08-05','08-10','08-13'],
+  ['tts','Tuliptree scale',3472,'C','Tuliptree, magnolia','tulip ?tree|tulip poplar|magnolia','T','u','09-15','09-19','09-27'],
+];
+const PT_BLOOM = [[27,'red maple'],[35,'forsythia (first flowers)'],[53,'forsythia (full bloom)'],[59,'saucer magnolia'],[105,'callery pear'],[137,'redbud (first flowers)'],[162,'redbud (full bloom)'],[281,'dogwood'],[357,'black locust (first flowers)'],[417,'black locust (full bloom)'],[477,'Japanese snowbell'],[509,'tuliptree'],[583,'ninebark'],[693,'kousa dogwood'],[866,'smoketree'],[1137,'bottlebrush buckeye'],[1215,'mimosa (first flowers)'],[1330,'mimosa (full bloom)'],[1393,'goldenraintree'],[1492,'rose of Sharon'],[2251,'crape myrtle'],[2464,'hardy hibiscus'],[2770,'seven-son flower']];
+const PT_STAGE = {
+  F:'Goes by forsythia in full bloom. Penn State’s dates: April 1 to May 1 for most of Pennsylvania, March 15 to April 15 in the southeast. Best 10 to 14 days before it sprouts.',
+  B:'Beetles start coming out. Their eggs become this year’s grubs.',
+  H:'Eggs start hatching. The young ones are what you want to catch.',
+  C:'Crawlers start moving. That’s the stage you want to catch.',
+  A:'Adults start coming out.',
+  E:'Adult borers start coming out. Bark sprays go on 10 to 14 days later.',
+  V:'Blows in from the south, so the date can vary.',
+  V2:'Young caterpillars start on the leaves.',
+};
+const HU_KEY = 'fieldpro_hu';
+let HU = { fetchedAt:null, day:'', days:{} }, huLoading = false, huError = '', huTriedAt = 0;
+let ptYearSel = null, ptFilter = 'all', ptShowPast = false;
+try { const r = localStorage.getItem(HU_KEY); if (r) HU = JSON.parse(r); } catch(e) {}
+const huOf = (hi, lo) => Math.max(0, (Math.min(hi, 95) + lo) / 2 - 50);
+const huAvg = d => { const y = d.slice(5) === '02-29' ? '02-28' : d.slice(5); return PT_DAY[Math.round((Date.parse('2023-' + y + 'T12:00:00Z') - Date.parse('2023-01-01T12:00:00Z')) / 864e5)] || 0; };
+function huLoad() {
+  if (huLoading) return Promise.resolve();
+  huLoading = true; huError = '';
+  const t = schedToday(), p = { sid:PT_STATION, sdate:(+t.slice(0, 4) - 1) + '-01-01', edate:t, elems:'maxt,mint' };
+  return fetch('https://data.rcc-acis.org/StnData?params=' + encodeURIComponent(JSON.stringify(p))).then(r => r.json()).then(d => {
+    if (!Array.isArray(d.data) || !d.data.length) throw new Error(d.error || 'no data');
+    const days = {};
+    d.data.forEach(r => { const h = parseFloat(r[1]), l = parseFloat(r[2]); if (isFinite(h) && isFinite(l)) days[r[0]] = Math.round(huOf(h, l) * 10) / 10; });
+    HU = { fetchedAt:new Date().toISOString(), day:t, days };
+    try { localStorage.setItem(HU_KEY, JSON.stringify(HU)); } catch(e) {}
+  }).catch(e => { huError = (e && e.message) || 'could not reach the weather station'; }).then(() => { huLoading = false; });
+}
+function huEnsure() {
+  if ((HU.day !== schedToday() || Date.now() - new Date(HU.fetchedAt || 0).getTime() > 6 * 3600 * 1000) && !huLoading && Date.now() - huTriedAt > 5 * 60 * 1000) {
+    huTriedAt = Date.now();
+    huLoad().then(() => { if (currentPage === 'timing' || (currentPage === 'workboard' && wbTab === 'today')) renderCurrentPage(); });
+  }
+}
+// every day of the year with the running total. kind: real (station), fc (forecast), avg (an average day)
+function ptSeries(Y) {
+  const t = schedToday(), out = []; let c = 0, real = 0, lastReal = '';
+  for (let d = Y + '-01-01'; d <= Y + '-12-31'; d = addDays(d, 1)) {
+    const w = WX.days && WX.days[d]; let v, kind = 'avg';
+    if (HU.days[d] != null) { v = HU.days[d]; kind = 'real'; real++; lastReal = d; }
+    else if (w && w.hi != null && w.lo != null) { v = huOf(w.hi, w.lo); kind = 'fc'; }
+    else v = huAvg(d);
+    c += v; out.push({ d, c, kind });
+  }
+  const past = out.filter(x => x.d < t);
+  return { Y, out, real, lastReal, ok:past.length === 0 || real >= past.length * 0.9, now:past.length ? past[past.length - 1].c : 0 };
+}
+function ptWho(re) {
+  if (!re) return [];
+  const rx = new RegExp(re, 'i');
+  return STATE.customers.filter(c => plantGroups(custIdStr(c)).some(g => rx.test(g.label || ''))).map(c => ({ id:custIdStr(c), name:c.Name || c.name || '' })).sort((a, b) => a.name.localeCompare(b.name));
+}
+function ptItems(Y) {
+  const t = schedToday(), S = ptSeries(Y), future = Y > +t.slice(0, 4);
+  const rows = PT_ROWS.map(r => {
+    const o = { id:r[0], name:r[1], hu:r[2], st:r[3], plants:r[4], re:r[5], g:r[6], early:Y + '-' + r[8], usual:Y + '-' + r[9], late:Y + '-' + r[10] };
+    const h = future || !S.ok ? null : S.out.find(x => x.c >= o.hu);
+    o.date = h ? h.d : (future || !S.ok ? o.usual : ''); o.kind = h ? h.kind : 'usual'; o.off = o.date ? daysBetween(t, o.date) : null;
+    return o;
+  }).filter(o => o.date);
+  return { S, future, rows:rows.sort((a, b) => a.date.localeCompare(b.date) || a.hu - b.hu) };
+}
+const ptMD = d => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month:'short', day:'numeric' });
+function ptWhen(o) {
+  const n = o.off, ago = n === 0 ? 'today' : n === -1 ? 'yesterday' : n < 0 ? -n + ' days ago' : n === 1 ? 'tomorrow' : 'in ' + n + ' days';
+  return (o.kind === 'real' ? ptMD(o.date) : 'About ' + ptMD(o.date)) + (o.kind === 'usual' || Math.abs(n) > 60 ? '' : ' · ' + ago);
+}
+function ptCard(o) {
+  const who = ptWho(o.re), hot = o.kind !== 'usual' && o.off >= -21 && o.off <= 14;
+  return `<div class="card" style="padding:10px 12px;margin-bottom:6px;border-left:3px solid ${hot ? (o.off <= 0 ? 'var(--accent)' : 'var(--warn)') : 'var(--border)'}">
+    <div class="flex-between" style="gap:8px;align-items:baseline"><div style="font-weight:700;font-size:14px">${escHtml(o.name)}</div><div style="font-size:13px;font-weight:600;text-align:right">${ptWhen(o)}</div></div>
+    <div style="font-size:12px;color:var(--text-dim);line-height:1.5;margin-top:2px">${PT_STAGE[o.st]}<br>${escHtml(o.plants)}${o.kind === 'usual' || o.early === o.late ? '' : ` · usual: ${ptMD(o.early)} to ${ptMD(o.late)}`}${o.kind === 'usual' ? ` · ranges from ${ptMD(o.early)} to ${ptMD(o.late)}` : ''}</div>
+    ${who.length ? `<div style="font-size:12px;margin-top:4px">🌳 ${who.slice(0, 5).map(c => `<a href="#" onclick="detailCustomerId='${escAttrRec(c.id)}';navigateTo('customers');detailCustomerId='${escAttrRec(c.id)}';renderCustomers();return false" style="color:var(--accent)">${escHtml(c.name)}</a>`).join(', ')}${who.length > 5 ? ` and ${who.length - 5} more` : ''}</div>` : ''}</div>`;
+}
+function renderTiming() {
+  const el = document.getElementById('page-timing'); if (!el) return;
+  huEnsure(); wxEnsure();
+  const t = schedToday(), y0 = +t.slice(0, 4), fall = +t.slice(5, 7) >= 10, years = fall ? [y0 + 1, y0] : [y0, y0 - 1];
+  const Y = years.includes(ptYearSel) ? ptYearSel : years[0], X = ptItems(Y), S = X.S, cur = Y === y0;
+  const mine = PT_ROWS.some(r => ptWho(r[5]).length);
+  if (ptFilter === 'mine' && !mine) ptFilter = 'all';
+  const list = X.rows.filter(o => ptFilter === 'all' || (ptFilter === 'L' ? o.g === 'L' : ptFilter === 'T' ? o.g === 'T' : ptWho(o.re).length));
+  const sec = (h, a) => a.length ? `<div class="section-label">${h}</div>${a.map(ptCard).join('')}` : '';
+  let head = '', body = '';
+  if (X.future) head = `<div style="font-size:15px;font-weight:700">What a usual ${Y} looks like</div><div style="font-size:13px;color:var(--text-dim);line-height:1.5">These are the middle dates from 2015 to 2026. Once ${Y} starts, they move with the real weather.</div>`;
+  else if (!S.ok) head = `<div style="font-size:13px;color:var(--text-dim)">${huLoading ? '⏳ Reading the weather station…' : 'Could not read the weather station' + (huError ? ': ' + escHtml(huError) : '') + '. Showing the usual dates.'}</div>`;
+  else {
+    // the usual total for this date, and how many days early or late that puts the season
+    let a = 0, usualDay = '', usualNow = 0; const end = cur ? addDays(t, -1) : Y + '-12-31';
+    for (let d = Y + '-01-01'; d <= Y + '-12-31'; d = addDays(d, 1)) { a += huAvg(d); if (d === end) usualNow = a; if (!usualDay && a >= S.now) usualDay = d; }
+    const diff = cur && S.now >= 20 && t.slice(5) < '10-01' && usualDay ? daysBetween(t, usualDay) : 0;
+    const past = PT_BLOOM.filter(b => b[0] <= S.now), next = PT_BLOOM.find(b => b[0] > S.now), last = past[past.length - 1];
+    head = `<div style="font-size:20px;font-weight:700">${Math.round(S.now).toLocaleString()} heat units</div>
+      <div style="font-size:13px;color:var(--text-dim);line-height:1.5">${cur ? 'So far in ' + Y : 'All of ' + Y}. Usual is ${Math.round(usualNow).toLocaleString()}${cur ? ' by today' : ''}.${diff ? ` This season is running about <strong style="color:var(--text)">${Math.abs(diff)} day${Math.abs(diff) === 1 ? '' : 's'} ${diff > 0 ? 'early' : 'late'}</strong>.` : ''}
+      ${cur && last && S.now < 3000 ? `<br>🌼 Should be in bloom: ${escHtml(last[1])}.${next ? ` Next: ${escHtml(next[1])}.` : ''}` : ''}</div>`;
+  }
+  if (cur && S.ok && !fall) {
+    const past = list.filter(o => o.off < -21);
+    body = sec('Now', list.filter(o => o.off <= 0 && o.off >= -21).reverse()) + sec('Next 2 weeks', list.filter(o => o.off > 0 && o.off <= 14)) + sec('Later', list.filter(o => o.off > 14));
+    if (past.length) body += `<div style="text-align:center;margin:10px 0"><button class="btn ghost sm" onclick="ptShowPast=!ptShowPast;renderTiming()">${ptShowPast ? 'Hide' : 'Show'} ${past.length} already passed</button></div>${ptShowPast ? past.map(ptCard).join('') : ''}`;
+  } else {
+    const mo = {}; list.forEach(o => (mo[o.date.slice(5, 7)] = mo[o.date.slice(5, 7)] || []).push(o));
+    body = Object.keys(mo).sort().map(m => sec(new Date(Y + '-' + m + '-15T12:00:00').toLocaleDateString('en-US', { month:'long' }), mo[m])).join('');
+  }
+  el.innerHTML = `<h1>Pest timing</h1>
+    <p style="font-size:13px;color:var(--text-dim);margin-bottom:12px">When pests show up, going by how warm the year has been instead of the calendar.</p>
+    <div class="filter-pills">${years.slice().sort().map(y => `<button class="${Y === y ? 'active' : ''}" onclick="ptYearSel=${y};renderTiming()">${y}</button>`).join('')}<span style="width:8px"></span>
+      ${[['all', 'All'], ['L', 'Lawn'], ['T', 'Trees & shrubs']].concat(mine ? [['mine', 'My customers’ plants']] : []).map(([k, l]) => `<button class="${ptFilter === k ? 'active' : ''}" onclick="ptFilter='${k}';renderTiming()">${escHtml(l)}</button>`).join('')}</div>
+    <div class="card mb-8">${head}</div>
+    ${body || '<div class="card"><p style="color:var(--text-dim);margin:0">Nothing to show here.</p></div>'}
+    <p style="font-size:11px;color:var(--text-muted);line-height:1.5;margin-top:12px">Use these dates to know when to go look. Check the plant first, and let the label decide what goes on and when. Dates two weeks out are usually within 2 or 3 days, sometimes a week. A warm or shady yard can be off by more. Pest numbers: University of Maryland Extension. Crabgrass dates: Penn State Extension. Temperatures: Middletown airport${S.lastReal && !X.future ? ' through ' + ptMD(S.lastReal) : ''}.</p>`;
+}
+// Today page: only lawn lines and pests on plants saved for a customer, from 7 days back to 10 days ahead
+function ptTodayHtml() {
+  const t = schedToday(), m = +t.slice(5, 7); if (m < 3 || m > 9) return '';
+  huEnsure();
+  const X = ptItems(+t.slice(0, 4)); if (!X.S.ok) return '';
+  const a = X.rows.filter(o => o.off >= -7 && o.off <= 10 && (o.g === 'L' || ptWho(o.re).length)); if (!a.length) return '';
+  return `<div class="section-label">🐛 Pest timing</div><div class="card clickable" style="padding:10px 12px" onclick="navigateTo('timing')">${a.slice(0, 4).map(o => {
+    const n = ptWho(o.re).length; return `<div class="flex-between" style="gap:8px;font-size:13px;padding:3px 0"><span><strong>${escHtml(o.name)}</strong>${n ? ` <span style="color:var(--text-dim)">· ${n} customer${n === 1 ? '' : 's'}</span>` : ''}</span><span style="color:var(--text-dim);white-space:nowrap">${ptWhen(o)}</span></div>`; }).join('')}${a.length > 4 ? `<div style="font-size:12px;color:var(--text-dim)">and ${a.length - 4} more</div>` : ''}</div>`;
+}
+
 // ══════════ TAP TO TEXT (call-ahead messages) ══════════
 // Opens the phone's own Messages app with the text already written. Nothing is sent from FieldPro: you read it and tap send there.
 // Devon (Oct 7 2026): a blank line after the greeting - "Hey John!" then the message
@@ -6893,7 +7080,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-26-b';
+var APP_BUILD = '2026-12-28-a';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
