@@ -470,6 +470,7 @@ a.btn{text-decoration:none}
       <div id="page-equipment" class="page"></div>
       <div id="page-costs" class="page"></div>
       <div id="page-quote" class="page"></div>
+      <div id="page-shrubs" class="page"></div>
     </main>
   </div>
 </div>
@@ -872,6 +873,7 @@ const NAV_MORE = [
   { key:'costs',     label:'Costs',      emoji:'💲' },
   { key:'buy',       label:'To buy',     emoji:'🛒' },
   { key:'quote',     label:'Quote',      emoji:'🧾' },
+  { key:'shrubs',    label:'Shrub est.', emoji:'🌳' },
   { key:'soil',      label:'Soil',       emoji:'🧪' },
   { key:'history',   label:'History',    emoji:'📜' },
 ];
@@ -985,6 +987,7 @@ function renderCurrentPage() {
       case 'timing': renderTiming(); break;
       case 'checks': renderChecks(); break;
       case 'quote': renderQuote(); break;
+      case 'shrubs': renderShrubs(); break;
     }
     // Render any pending bait station maps
     if (window._pendingBaitMap) {
@@ -1468,6 +1471,8 @@ function renderCustomerDetail(el) {
     })()}
 
     ${treesCard(cid)}
+    ${sbCard(cid)}
+    <button class="btn secondary sm" onclick="sbNew('${cid}')">+ Tree and shrub estimate</button>
 
     <!-- PHC VISIT LOG -->
     <div class="flex-between" style="margin:20px 0 10px">
@@ -6779,6 +6784,7 @@ function renderQuote() {
       <div style="font-weight:600;margin:12px 0 6px">Treatments</div>
       <div class="filter-pills">${T.map(([key, lab]) => `<button class="${q.pick[key] ? 'active' : ''}" onclick="quotePick('${key}')">${lab}</button>`).join('')}</div>
       ${q.pick.LAWN ? `<label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-top:4px"><input type="checkbox" ${q.grub ? 'checked' : ''} onchange="quoteSet('grub', this.checked)"> Add grub control to the lawn program</label>` : ''}
+      ${q.pick.TS ? `<button class="btn secondary sm" style="margin-top:8px" onclick="sbId=null;navigateTo('shrubs')">Price shrubs plant by plant instead</button>` : ''}
     </div>
     <div class="card">
       ${miss.length ? `<p style="color:var(--warn);font-size:13px">Fill in: ${escHtml(miss.join(', '))}</p>` : ''}
@@ -6792,6 +6798,215 @@ function renderQuote() {
       <p style="font-size:11px;color:var(--text-muted);margin-top:8px">An estimate, not a bill. Treatments follow the product label for the site and target.</p>
     </div>
     ${settings}`;
+}
+
+// ══════════ TREE & SHRUB ESTIMATE (plant by plant) ══════════
+// Walk the property once: pick an area, add each plant and how many. The page works out which plants get treated each round,
+// the price of each round, and the plant list by area to paste into the QuickBooks line (Devon, Dec 28 2026: the customer sees
+// what is treated on each visit and where it is). One record per estimate, kind 'shrubEst' in customerPrograms. Nothing is
+// sent and nothing is written to QuickBooks from here.
+const SB_ROUNDS = ['Round 1 - Feb/Mar', 'Round 2 - Mar/Apr', 'Round 3 - Apr/May/Jun', 'Round 4 - Jun/Jul', 'Round 5 - Jul/Aug', 'Round 6 - Sept/Oct', 'Round 7 - Nov'];
+const SB_AREAS = ['Front', 'Left side', 'Back', 'Right side', 'Fenced area'];
+// what a round can be. The letters are what the plant list below is keyed by.
+const SB_TYPES = { o:'Dormant oil', d:'Disease and leafminer', i:'Late spring insects', m:'Summer insects, mites, disease', l:'Late summer insects, mites, disease',
+  x:'Fungicide, insecticide, miticide as needed', f:'Feeding', w:'Winter protection spray', a:'Fall oil' };
+const SB_PLANS = { full:['o', 'd', 'i', 'm', 'l', 'f', 'w'], usual:['o', 'f', 'x', 'x', 'x', 'f', 'a'] };
+const SB_RATES = { s:2.25, t:28, fs:1.25, ft:25, min:70, disc:5, tax:6 };
+const SB_RATE_LABELS = [['s', 'Shrub, each spray $'], ['t', 'Small tree, each spray $'], ['fs', 'Shrub, feeding $'], ['ft', 'Small tree, feeding $'], ['min', 'Minimum for a round $'], ['disc', '% off when they get lawn too'], ['tax', 'Sales tax %'], ['soil', 'Soil test $'], ['lawnN', 'Lawn visits'], ['lawnBase', 'Lawn base $'], ['lawnPerK', 'Lawn per 1,000 sq ft $'], ['lawnMin', 'Lawn minimum per visit $']];
+// [name, S shrub / T tree / N not treated, treatments it gets, other names, 1 = Claude's suggestion, not from Devon's own sheet]
+const SB_LIB = [
+  ['taxus', 'S', 'oimlwf', 'yew,yews'], ['mugo pine', 'S', 'odif', 'mugo'], ['roses', 'S', 'odimlf', 'rose'], ['Japanese holly', 'S', 'odimlwf', 'jap holly,jap hollie'], ['holly', 'S', 'odlwf', 'american holly,blue holly'],
+  ['boxwood', 'S', 'odimwf', 'box'], ['winterberry', 'S', 'of'], ['cherry laurel', 'S', 'odilwf', 'laurel'], ['ground laurel', 'S', 'odilwf'], ['rhododendron', 'S', 'oimlwf', 'rhodo'],
+  ['Japanese rhododendron', 'S', 'oimlwf', 'jap rhododendron,jap rhodo'], ['azalea', 'S', 'oimlwf'], ['hydrangea', 'S', 'mf'], ['oakleaf hydrangea', 'S', 'mf'], ['Limelight hydrangea', 'S', 'mf', 'limelight'],
+  ['heavenly bamboo', 'S', 'owf', 'nandina'], ['magnolia', 'T', 'olf'], ['burning bush', 'S', 'oimf'], ['smoke tree', 'T', 'f', 'smoke bush'], ['hibiscus', 'S', 'oif', 'rose of sharon'],
+  ['Leyland cypress', 'T', 'imf', 'leyland'], ['blue spruce', 'T', 'dilf'], ['copper beech', 'T', 'f'], ['butterfly bush', 'S', 'f'], ['spirea', 'S', 'of'], ['paperbark maple', 'T', 'f'], ['red twig dogwood', 'S', 'oif'],
+  ['liriope', 'N', '', 'loriape,lilyturf'], ['lavender', 'N', ''], ['asparagus fern', 'N', ''],
+  ['arborvitae', 'S', 'imf', 'arbs', 1], ['andromeda', 'S', 'imwf', 'pieris', 1], ['juniper', 'S', 'dimf', '', 1], ['euonymus', 'S', 'oimwf', '', 1], ['viburnum', 'S', 'oif', '', 1], ['lilac', 'S', 'omf', '', 1], ['forsythia', 'S', 'f', '', 1],
+  ['dogwood', 'T', 'difa', '', 1], ['crabapple', 'T', 'odifa', '', 1], ['weeping cherry', 'T', 'odifa', '', 1], ['hemlock', 'T', 'oif', '', 1], ['Norway spruce', 'T', 'dilf', '', 1], ['Serbian spruce', 'T', 'dilf', '', 1], ['white pine', 'T', 'oif', '', 1], ['Japanese maple', 'T', 'f', '', 1], ['red maple', 'T', 'f', '', 1]];
+let sbId = null, sbArea = 0, sbShow = {};
+const sbKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+const sbStem = s => sbKey(s).replace(/(ies|y|s)$/, '');
+function sbLib(name) {
+  const k = sbKey(name), t = sbStem(name), names = l => [l[0]].concat((l[3] || '').split(',').filter(Boolean));
+  return SB_LIB.find(l => names(l).some(n => sbKey(n) === k)) || (t.length > 2 && SB_LIB.find(l => names(l).some(n => sbStem(n) === t))) || null;
+}
+const sbGets = (lib, type) => !!lib && (type === 'x' ? /[diml]/.test(lib[2]) : lib[2].includes(type));
+const sbAll = () => STATE.customerPrograms.filter(p => p.kind === 'shrubEst');
+const sbCur = () => sbAll().find(e => e.id === sbId);
+const sbNum = v => { const n = parseFloat(v); return n > 0 ? n : 0; };
+const sbCents = v => Math.round((v + 1e-9) * 100) / 100;
+const sbMoney = v => '$' + v.toLocaleString('en-US', { minimumFractionDigits:2, maximumFractionDigits:2 });
+const sbList = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+const sbSaved = () => STATE.customerPrograms.find(p => p.kind === 'shrubRates');
+function sbStart() {
+  const q = quoteCfg(), r = sbSaved();
+  return Object.assign({}, SB_RATES, { soil:+q.soilTest, lawnN:+q.lawnRounds, lawnBase:+q.lawnBase, lawnPerK:+q.lawnPerK, lawnMin:+q.lawnMin }, (r && r.cfg) || {});
+}
+function sbNew(cid) {
+  const c = cid && STATE.customers.find(x => custIdStr(x) === String(cid));
+  const e = { id:uid(), kind:'shrubEst', customerId:'_shrubEst', programName:'Tree and shrub estimate', year:null, rounds:[], date:schedToday(), cid:c ? custIdStr(c) : '', name:c ? c.Name || c.name || '' : '',
+    areas:SB_AREAS.slice(), items:[], pl:{}, types:SB_PLANS.full.slice(), say:{}, lawn:c ? c.SqFt_Lawn || '' : '', soil:true, rates:sbStart() };
+  STATE.customerPrograms.push(e); saveState(); sbId = e.id; sbArea = 0; sbShow = {}; currentPage === 'shrubs' ? renderShrubs() : navigateTo('shrubs');
+}
+function sbDelete(id) {
+  const e = sbAll().find(x => x.id === id); if (!e || !confirm('Delete the estimate for ' + (e.name || 'no name') + '? This cannot be undone.')) return;
+  STATE.customerPrograms = STATE.customerPrograms.filter(p => p !== e); sbId = null; saveState(); renderShrubs();
+}
+function sbEdit(fn) { const e = sbCur(); if (!e) return; fn(e); saveState(); renderShrubs(); }
+function sbSet(k, v) { sbEdit(e => { e[k] = v; }); }
+function sbCust(cid) { sbEdit(e => { e.cid = cid; const c = STATE.customers.find(x => custIdStr(x) === cid); if (c) { e.name = c.Name || c.name || ''; if (!e.lawn) e.lawn = c.SqFt_Lawn || ''; } }); }
+
+function sbAdd() {
+  const nm = document.getElementById('sb-plant').value.trim(), n = Math.round(sbNum(document.getElementById('sb-n').value || 1)), e = sbCur(); if (!e) return;
+  if (!nm) { alert('Type the plant first.'); return; }
+  if (!n || n > 9999) { alert('How many are there?'); return; }
+  const lib = sbLib(nm), name = lib ? lib[0] : nm, k = sbKey(name) || nm, area = e.areas[sbArea];
+  if (!e.pl[k]) e.pl[k] = { name, t:lib ? lib[1] : '', r:e.types.map(t => sbGets(lib, t) ? 1 : 0) };
+  const it = e.items.find(x => x.k === k && x.a === area); if (it) it.n += n; else e.items.push({ k, a:area, n });
+  saveState(); renderShrubs(); const f = document.getElementById('sb-plant'); if (f) f.focus({ preventScroll:true });
+}
+function sbCount(i, v) { sbEdit(e => { const n = Math.round(sbNum(v)); if (n && n <= 9999) e.items[i].n = n; }); }
+function sbDrop(i) { sbEdit(e => { e.items.splice(i, 1); }); }
+function sbNewArea() { const n = (prompt('Name for the new area:') || '').trim(); if (n) sbEdit(e => { const at = e.areas.findIndex(a => sbKey(a) === sbKey(n)); if (at < 0) e.areas.push(n); sbArea = at < 0 ? e.areas.length - 1 : at; }); }
+// the plants on this estimate, in the order they were added, with the total of each
+function sbPlants(e) {
+  const m = {}, out = [];
+  e.items.forEach(it => { if (!m[it.k]) out.push(m[it.k] = { k:it.k, p:e.pl[it.k], n:0 }); m[it.k].n += it.n; });
+  return out;
+}
+function sbKind(i, t) { sbEdit(e => { const x = sbPlants(e)[i]; x.p.t = t; if (t === 'N') x.p.r = x.p.r.map(() => 0); }); }
+function sbTog(i, r) { sbEdit(e => { const p = sbPlants(e)[i].p; p.r[r] = p.r[r] ? 0 : 1; }); }
+// a round's treatment changed: known plants get that treatment's usual setting, plants he typed in himself keep what he picked
+function sbSetType(e, r, t) { if (e.types[r] === t) return; e.types[r] = t; delete e.say[r]; Object.values(e.pl).forEach(p => { const l = sbLib(p.name); if (l && p.t !== 'N') p.r[r] = sbGets(l, t) ? 1 : 0; }); }
+function sbType(r, t) { sbEdit(e => sbSetType(e, r, t)); }
+function sbPlan(k) { sbEdit(e => SB_PLANS[k].forEach((t, r) => sbSetType(e, r, t))); }
+function sbSay(r, v) { sbEdit(e => { v = v.trim(); if (v && v !== sbAuto(e, r)) e.say[r] = v; else delete e.say[r]; }); }
+function sbRate(k, v) { sbEdit(e => { const n = parseFloat(v); if (n >= 0) e.rates[k] = n; }); }
+function sbKeepRates() {
+  let r = sbSaved(); if (!r) { r = { id:uid(), kind:'shrubRates', customerId:'_shrubRates', programName:'Tree and shrub prices', year:null, rounds:[] }; STATE.customerPrograms.push(r); }
+  r.cfg = Object.assign({}, sbCur().rates); saveState(); alert('Saved. New estimates start with these prices. Older estimates keep their own.');
+}
+
+// the first sentence for the customer, from the plants that are on that round
+function sbAuto(e, r) {
+  const names = sbPlants(e).filter(x => x.p.r[r] && x.p.t !== 'N').map(x => x.p.name.toLowerCase()), has = re => names.some(n => re.test(n)), pick = (list, max) => sbList(list.filter(l => has(l[1])).map(l => l[0]).slice(0, max || 9));
+  const needle = /pine|spruce|\bfir\b|juniper|cypress|arborvitae|hemlock|cedar/;
+  switch (e.types[r]) {
+    case 'o': return 'Dormant oil for scale and for mite and aphid eggs, before bud break.';
+    case 'd': { const leaf = names.some(n => !needle.test(n)), miner = sbList([has(/boxwood/) && 'boxwood', has(/holly/) && 'holly'].filter(Boolean));
+      return (leaf && has(needle) ? 'Leaf and needle' : has(needle) ? 'Needle' : 'Leaf') + ' disease control' + (miner ? ', plus leafminer on ' + miner : '') + '.'; }
+    case 'i': return 'Insect control' + (l => l ? ' for ' + l : '')(pick([['bagworms', /leyland|cypress|arborvitae|juniper|spruce|cedar/], ['lace bugs', /rhodo|azalea|andromeda|pieris|laurel/], ['scale crawlers', /taxus|holly|laurel|euonymus|burning|pine|boxwood|viburnum/], ['aphids', /rose|hibiscus|spirea|crabapple|viburnum|dogwood/], ['adelgids', /hemlock|white pine/]], 4)) + '.';
+    case 'm': return 'Insect, mite and disease control' + (l => l ? ' for ' + l : '')(pick([['spider mites', /leyland|arborvitae|juniper|holly|boxwood|burning|rose|euonymus/], ['lace bugs', /rhodo|azalea|andromeda|pieris/], ['bagworms', /leyland|cypress|arborvitae|juniper|cedar/], ['leaf spot', /rose|hydrangea|laurel/], ['mildew', /rose|hydrangea|lilac/]])) + '.';
+    case 'l': { const a = pick([['scale crawlers', /magnolia|taxus|holly|laurel/], ['spruce mites', /spruce/], ['weevils', /taxus|rhodo|azalea/]]), rose = has(/rose/);
+      return a ? 'Late summer control for ' + a + (rose ? ', plus rose disease' : '') + '.' : rose ? 'Late summer rose disease control.' : 'Late summer insect, mite and disease control.'; }
+    case 'x': return 'Fungicide, insecticide and miticide as needed for each plant.';
+    case 'f': return (r < 4 ? 'Spring' : 'Fall') + ' root zone feeding.';
+    case 'w': return 'Winter protection spray to slow winter drying and leaf burn.';
+    case 'a': return 'Fall horticultural oil for scale and overwintering eggs.';
+  }
+  return '';
+}
+function sbWhere(e, r) {
+  return e.areas.map(a => { const l = e.items.filter(it => it.a === a && e.pl[it.k].r[r] && e.pl[it.k].t !== 'N').map(it => e.pl[it.k].name); return l.length ? a + ': ' + l.join(', ') + '.' : ''; }).filter(Boolean);
+}
+const sbDesc = (e, r) => [e.say[r] || sbAuto(e, r)].concat(sbWhere(e, r)).join('\n');
+function sbCalc(e) {
+  const R = e.rates, P = sbPlants(e);
+  const rounds = SB_ROUNDS.map((item, r) => {
+    let s = 0, t = 0; P.forEach(x => { if (x.p.r[r]) { if (x.p.t === 'S') s += x.n; if (x.p.t === 'T') t += x.n; } });
+    const feed = e.types[r] === 'f', raw = sbCents(s * (feed ? R.fs : R.s) + t * (feed ? R.ft : R.t));
+    return { r, item, s, t, price:s + t ? Math.max(raw, sbCents(+R.min || 0)) : 0, atMin:!!(s + t) && raw < +R.min };
+  });
+  const k = sbNum(e.lawn) / 1000, lawnEach = k ? sbCents(Math.max(+R.lawnMin, +R.lawnBase + +R.lawnPerK * k)) : 0, lawn = sbCents(lawnEach * R.lawnN), soil = e.soil ? +R.soil : 0;
+  const ts = sbCents(rounds.reduce((a, x) => a + x.price, 0)), sub = sbCents(ts + lawn + soil), disc = lawn && ts ? sbCents((ts + soil) * R.disc / 100) : 0, tax = sbCents((sub - disc) * R.tax / 100);
+  return { rounds:rounds.filter(x => x.price), ts, lawnEach, lawn, soil, sub, disc, tax, total:sbCents(sub - disc + tax), ask:P.filter(x => !x.p.t || (x.p.t !== 'N' && !x.p.r.some(Boolean))) };
+}
+// label checks. For Devon only, never copied. PureSpray 10E: EPA label 69526-5, Nov 2023. Winter spray: Vapor Gard label.
+function sbWarn(e) {
+  const out = [], P = sbPlants(e).filter(x => x.p.t && x.p.t !== 'N'), on = (r, re) => P.filter(x => x.p.r[r] && re.test(x.p.name.toLowerCase())).map(x => x.p.name), used = r => P.some(x => x.p.r[r]);
+  const oils = e.types.map((t, r) => 'oa'.includes(t) && used(r) ? r : -1).filter(r => r >= 0), sprays = e.types.some((t, r) => 'dimlx'.includes(t) && used(r));
+  oils.forEach(r => {
+    const s = on(r, /japanese holly|smoke|juniper|cryptomeria|chamaecyparis|false cypress|spruce|red cedar|douglas/);
+    if (s.length) out.push(`Round ${r + 1} oil: ${sbList(s)}. The PureSpray label says to use the lower rate, or test a few first.${on(r, /blue spruce/).length ? ' Oil also takes the blue off a blue spruce.' : ''}`);
+    if (e.types[r] === 'a') { const bad = P.filter(x => x.p.r[r] && !/red oak|black pine|dogwood|weeping cherry|cornelian|crabapple|norway maple|purple plum/i.test(x.p.name)).map(x => x.p.name);
+      if (bad.length) out.push(`Round ${r + 1} fall oil: the PureSpray label doesn't allow it on ${sbList(bad)}. Its fall list is American red oak, Japanese black pine, dogwood, weeping cherry, Cornelian cherry, crabapple, Norway maple and purple plum.`); }
+  });
+  if (e.types.includes('a') && !oils.some(r => e.types[r] === 'a') && P.length) out.push('Fall oil: nothing is on that round yet. The PureSpray label only allows it on American red oak, Japanese black pine, dogwood, weeping cherry, Cornelian cherry, crabapple, Norway maple and purple plum.');
+  if (oils.length && sprays) out.push("Oil and fungicide: the PureSpray label says not to use chlorothalonil (Manicure) on ornamentals in the same spray program as the oil. Pick a different fungicide. Keep permethrin 14 days away from the oil.");
+  e.types.forEach((t, r) => { if (t !== 'w') return;
+    const bad = on(r, /arborvitae|cedar|cypress|chamaecyparis|juniper|sequoia|dwarf|mugo/), blue = on(r, /blue spruce/);
+    if (bad.length) out.push(`Round ${r + 1} winter spray: take off ${sbList(bad)}. The Vapor Gard label says not to use it on arborvitae, cedar, cypress, juniper or dwarf conifers.`);
+    if (blue.length) out.push(`Round ${r + 1} winter spray turns blue spruce green until new growth.`); });
+  if (e.types.some((t, r) => 'imlx'.includes(t) && used(r))) out.push('Insect sprays: skip anything in bloom, and check that the plant and the pest are on the label.');
+  return out;
+}
+const sbClip = t => (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => alert('Copied.')).catch(() => prompt('Copy this:', t));
+function sbCopy(r) { sbClip(sbDesc(sbCur(), r)); }
+function sbText(e) {
+  const c = sbCalc(e), L = [];
+  if (c.lawn) L.push(`Lawn Care, ${e.rates.lawnN} visits at ${sbMoney(c.lawnEach)}: ${sbMoney(c.lawn)}`);
+  c.rounds.forEach(x => L.push(`Tree & Shrub ${x.item}: ${sbMoney(x.price)}\n${sbDesc(e, x.r)}`));
+  if (c.soil) L.push(`Soil Sample: ${sbMoney(c.soil)}`);
+  L.push([`Subtotal: ${sbMoney(c.sub)}`, c.disc && `Discount: -${sbMoney(c.disc)}`, c.tax && `Tax: ${sbMoney(c.tax)}`, `Total: ${sbMoney(c.total)}`].filter(Boolean).join('\n'));
+  return L.join('\n\n');
+}
+function sbCopyAll() { sbClip(sbText(sbCur())); }
+
+function renderShrubs() {
+  const el = document.getElementById('page-shrubs'); if (!el) return;
+  const e = sbCur(); if (!e) { sbRenderList(el); return; }
+  if (sbArea >= e.areas.length) sbArea = 0;
+  const c = sbCalc(e), P = sbPlants(e), warn = sbWarn(e), custs = STATE.customers.slice().sort((a, b) => String(a.Name || a.name || '').localeCompare(String(b.Name || b.name || '')));
+  const dim = 'font-size:12px;color:var(--text-dim)', row = 'border-top:1px solid var(--border);padding:7px 0', fold = (k, title, body) => `<details ${sbShow[k] ? 'open' : ''} ontoggle="sbShow['${k}']=this.open" class="card"><summary style="cursor:pointer;font-weight:700">${title}</summary>${body}</details>`;
+  const plantRow = (x, i) => { const l = sbLib(x.p.name), ask = c.ask.includes(x);
+    return `<div style="${row}"><div class="flex-between" style="gap:8px"><div><strong>${escHtml(x.p.name)}</strong> <span style="${dim}">${x.n}${l && l[4] ? ' · suggested rounds, check them' : ''}</span></div>
+      <select aria-label="Shrub or tree" style="font-size:16px;padding:6px;border-radius:8px;background:var(--bg-input);color:var(--text);border:1px solid ${ask ? 'var(--warn)' : 'var(--border)'}" onchange="sbKind(${i},this.value)">${x.p.t ? '' : '<option value="">Pick one</option>'}${[['S', 'Shrub'], ['T', 'Tree'], ['N', 'Not treated']].map(([v, t]) => `<option value="${v}"${x.p.t === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+      ${x.p.t === 'N' ? '' : `<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:6px">${x.p.r.map((v, r) => `<button aria-pressed="${!!v}" aria-label="Round ${r + 1}" onclick="sbTog(${i},${r})" style="min-height:38px;border-radius:8px;font-weight:700;cursor:pointer;border:1px solid ${v ? 'var(--accent)' : 'var(--border)'};background:${v ? 'var(--accent)' : 'var(--bg-input)'};color:${v ? 'var(--bg)' : 'var(--text-dim)'}">${r + 1}</button>`).join('')}</div>`}</div>`; };
+  el.innerHTML = `<button class="btn ghost sm" onclick="sbId=null;renderShrubs()">‹ All estimates</button>
+    <h1 style="margin:6px 0 10px">${escHtml(e.name || 'New tree and shrub estimate')}</h1>
+    <div class="card"><div class="grid-2">
+      <div class="input-group"><label>Customer</label><select onchange="sbCust(this.value)"><option value="">Not in FieldPro yet</option>${custs.map(x => `<option value="${escHtml(custIdStr(x))}"${custIdStr(x) === e.cid ? ' selected' : ''}>${escHtml(x.Name || x.name || '')}</option>`).join('')}</select></div>
+      ${e.cid ? '' : `<div class="input-group"><label>Name</label><input value="${escHtml(e.name)}" autocomplete="off" onchange="sbSet('name',this.value.trim())"></div>`}</div></div>
+    <div class="section-label">1. What's there</div>
+    <div class="card"><div class="filter-pills" style="flex-wrap:wrap">${e.areas.map((a, i) => `<button class="${i === sbArea ? 'active' : ''}" onclick="sbArea=${i};renderShrubs()">${escHtml(a)}</button>`).join('')}<button onclick="sbNewArea()">+ Area</button></div>
+      <form onsubmit="sbAdd();return false" style="display:flex;gap:8px;align-items:flex-end">
+        <div class="input-group" style="flex:1;margin:0;min-width:0"><label>Plant (${escHtml(e.areas[sbArea])})</label><input id="sb-plant" list="sb-names" autocomplete="off" placeholder="boxwood"></div>
+        <div class="input-group" style="width:76px;margin:0"><label>Count</label><input id="sb-n" type="number" inputmode="numeric" min="1" step="1" placeholder="1"></div>
+        <button class="btn primary" type="submit">Add</button></form>
+      <datalist id="sb-names">${SB_LIB.map(l => `<option value="${escHtml(l[0])}">`).join('')}</datalist>
+      ${e.areas.map(a => { const L = e.items.map((it, i) => [it, i]).filter(x => x[0].a === a); return L.length ? `<div style="font-weight:700;font-size:13px;margin-top:14px">${escHtml(a)}</div>${L.map(([it, i]) => `<div class="flex-between" style="${row};gap:8px"><span>${escHtml(e.pl[it.k].name)}</span><span class="flex-row gap-6"><input type="number" inputmode="numeric" min="1" aria-label="How many" value="${it.n}" onchange="sbCount(${i},this.value)" style="width:64px;font-size:16px;padding:6px;text-align:right;border-radius:8px;border:1px solid var(--border);background:var(--bg-input);color:var(--text)"><button class="btn ghost sm" aria-label="Remove" onclick="sbDrop(${i})">✕</button></span></div>`).join('')}` : ''; }).join('')}
+      ${P.length ? `<div style="${dim};margin-top:10px">${P.reduce((a, x) => a + x.n, 0)} plants, ${P.length} kinds</div>` : ''}</div>
+    ${!P.length ? '' : `<div class="section-label">2. What gets treated</div>
+    ${c.ask.length ? `<div class="card" style="border-left:3px solid var(--warn)"><strong>Pick shrub or tree, and the rounds</strong><div style="${dim}">These are not in the price yet.</div>${P.map((x, i) => c.ask.includes(x) ? plantRow(x, i) : '').join('')}</div>` : ''}
+    ${fold('plants', 'Rounds for each plant', `<div style="${dim};margin:6px 0">Filled in means it gets treated that round. Tap to change.</div>${P.map(plantRow).join('')}`)}
+    ${fold('types', 'What each round is', `<div class="flex-row gap-6" style="flex-wrap:wrap;margin:10px 0"><button class="btn secondary sm" onclick="sbPlan('full')">Disease, insects, winter spray</button><button class="btn secondary sm" onclick="sbPlan('usual')">Two feedings and fall oil</button></div>${SB_ROUNDS.map((n, r) => `<div class="input-group"><label>${n}</label><select onchange="sbType(${r},this.value)">${Object.entries(SB_TYPES).map(([k, t]) => `<option value="${k}"${e.types[r] === k ? ' selected' : ''}>${t}</option>`).join('')}</select></div>`).join('')}`)}
+    ${warn.length ? `<div class="card" style="border-left:3px solid var(--warn)"><strong>Label checks</strong> <span style="${dim}">only you see these</span><ul style="margin:6px 0 0;padding-left:18px;font-size:13px;line-height:1.5">${warn.map(w => `<li>${escHtml(w)}</li>`).join('')}</ul></div>` : ''}
+    <div class="section-label">3. QuickBooks lines</div>
+    ${c.rounds.map(x => `<div class="card" style="padding:12px"><div class="flex-between" style="gap:8px"><strong>${x.item}</strong><strong>${sbMoney(x.price)}</strong></div>
+      <div style="${dim}">${SB_TYPES[e.types[x.r]]} · ${[x.s && x.s + (x.s === 1 ? ' shrub' : ' shrubs'), x.t && x.t + (x.t === 1 ? ' tree' : ' trees')].filter(Boolean).join(', ')}${x.atMin ? ' · your minimum for a round' : ''}</div>
+      <textarea aria-label="First line for the customer" class="vt-area" rows="${(e.say[x.r] || sbAuto(e, x.r)).length > 66 ? 3 : 2}" style="margin:8px 0 6px" onchange="sbSay(${x.r},this.value)">${escHtml(e.say[x.r] || sbAuto(e, x.r))}</textarea>
+      <div style="font-size:13px;line-height:1.5;white-space:pre-line">${escHtml(sbWhere(e, x.r).join('\n'))}</div>
+      <button class="btn primary sm" style="margin-top:8px" onclick="sbCopy(${x.r})">Copy description</button></div>`).join('')}`}
+    <div class="section-label">${P.length ? '4. ' : ''}Lawn, soil test and total</div>
+    <div class="card"><div class="input-group"><label>Lawn sq ft (blank for no lawn care)</label><input type="number" inputmode="numeric" min="0" value="${escHtml(String(e.lawn || ''))}" onchange="sbSet('lawn',sbNum(this.value)||'')"></div>
+      <label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" ${e.soil ? 'checked' : ''} onchange="sbSet('soil',this.checked)"> Soil test</label>
+      <div style="margin-top:12px;font-size:14px">${[['Tree and shrub', c.ts], c.lawn && [`Lawn, ${e.rates.lawnN} visits at ${sbMoney(c.lawnEach)}`, c.lawn], c.soil && ['Soil test', c.soil], c.disc && [`${e.rates.disc}% off all but the lawn`, -c.disc], c.tax && [`Tax, ${e.rates.tax}%`, c.tax]].filter(Boolean).map(([t, v]) => `<div class="flex-between" style="${row}"><span>${t}</span><span>${v < 0 ? '-' : ''}${sbMoney(Math.abs(v))}</span></div>`).join('')}
+      <div class="flex-between" style="${row};font-weight:800;font-size:16px"><span>Total</span><span>${sbMoney(c.total)}</span></div></div>
+      <button class="btn primary" style="margin-top:8px" onclick="sbCopyAll()">Copy the whole estimate</button></div>
+    ${fold('rates', 'Prices for this estimate', `<div class="grid-2" style="margin-top:10px">${SB_RATE_LABELS.map(([k, t]) => `<div class="input-group"><label>${t}</label><input type="number" inputmode="decimal" step="any" min="0" value="${e.rates[k]}" onchange="sbRate('${k}',this.value)"></div>`).join('')}</div><div style="${dim};margin-bottom:8px">The tree price is for small trees. Price a big tree on its own.</div><button class="btn secondary sm" onclick="sbKeepRates()">Start new estimates with these</button>`)}
+    <button class="btn ghost sm" style="color:var(--overdue)" onclick="sbDelete('${e.id}')">Delete this estimate</button>`;
+}
+function sbRenderList(el) {
+  const A = sbAll().sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  el.innerHTML = `<div class="flex-between" style="gap:8px;margin-bottom:6px"><h1 style="margin:0">Tree and shrub estimates</h1><button class="btn primary" onclick="sbNew()">+ New</button></div>
+    <p style="font-size:13px;color:var(--text-dim);margin-bottom:12px">Add the plants by area as you walk. You get the price of each round and the plant list to paste into QuickBooks. Nothing is sent from here.</p>
+    ${A.map(e => { const c = sbCalc(e), n = e.items.reduce((a, x) => a + x.n, 0); return `<button class="card" style="display:block;width:100%;text-align:left;cursor:pointer;color:var(--text)" onclick="sbId='${e.id}';sbArea=0;sbShow={};renderShrubs()"><div class="flex-between" style="gap:8px"><strong style="font-size:15px">${escHtml(e.name || 'No name yet')}</strong><strong>${sbMoney(c.total)}</strong></div><div style="font-size:12px;color:var(--text-dim)">${fmtDateFull(e.date)} · ${n} plants${c.ask.length ? ' · not finished' : ''}</div></button>`; }).join('') || '<div class="card"><p style="color:var(--text-dim);margin:0">No estimates yet. Tap + New when you start walking the property.</p></div>'}`;
+}
+// on the customer's page: what gets treated each round and where, from their newest estimate
+function sbCard(cid) {
+  const e = sbAll().filter(x => x.cid === String(cid)).sort((a, b) => String(b.date).localeCompare(String(a.date)))[0]; if (!e) return '';
+  return `<div class="card" style="padding:12px"><div class="flex-between" style="gap:8px"><strong>Tree and shrub estimate, ${fmtDateFull(e.date)}</strong><button class="btn ghost sm" onclick="sbId='${e.id}';sbShow={};navigateTo('shrubs')">Open</button></div>
+    ${sbCalc(e).rounds.map(x => `<details style="border-top:1px solid var(--border);padding:7px 0"><summary style="cursor:pointer;font-size:13px">${x.item}: ${SB_TYPES[e.types[x.r]]}</summary><div style="font-size:13px;line-height:1.5;white-space:pre-line;margin-top:4px">${escHtml(sbWhere(e, x.r).join('\n'))}</div></details>`).join('')}</div>`;
 }
 
 function renderCosts() {
@@ -7104,7 +7319,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-28-b';
+var APP_BUILD = '2026-12-28-c';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
