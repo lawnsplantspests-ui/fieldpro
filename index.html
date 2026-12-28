@@ -6619,7 +6619,6 @@ function costSales(year) {
 // Starting numbers come from 2026 QuickBooks sales; every rate is editable under "Price settings".
 const QUOTE_DEFAULTS = {
   lawnBase:40, lawnPerK:5, lawnMin:70, lawnRounds:7, lawnProdPerK:1.45,
-  grubSame:true,
   limeBase:40, limePerK:4, limeMin:70,
   aosBase:120, aosPerK:18, aosMin:180,
   nutsedgeBase:40, nutsedgePerK:5, nutsedgeMin:80,
@@ -6632,7 +6631,7 @@ const QUOTE_DEFAULTS = {
   soilTest:25, prepayPct:5, roundTo:1,
 };
 const QUOTE_LABELS = [
-  ['Lawn rounds', [['lawnBase','Base per round $'],['lawnPerK','Per 1,000 sq ft $'],['lawnMin','Minimum per round $'],['lawnRounds','Rounds in the program'],['lawnProdPerK','Your product cost per 1,000 per round $ (from Costs)']]],
+  ['Lawn rounds', [['lawnBase','Base per round $'],['lawnPerK','Per 1,000 sq ft $'],['lawnMin','Minimum per round $'],['lawnRounds','Rounds in the program, grub included'],['lawnProdPerK','Your product cost per 1,000 per round $ (from Costs)']]],
   ['Lime', [['limeBase','Base $'],['limePerK','Per 1,000 sq ft $'],['limeMin','Minimum $']]],
   ['Aeration & overseeding', [['aosBase','Base $'],['aosPerK','Per 1,000 sq ft $'],['aosMin','Minimum $']]],
   ['Nutsedge', [['nutsedgeBase','Base $'],['nutsedgePerK','Per 1,000 sq ft $'],['nutsedgeMin','Minimum $']]],
@@ -6689,9 +6688,8 @@ function quoteLines() {
   if (q.pick.LAWN) {
     if (!k) miss.push('lawn sq ft');
     else {
-      const n = +cfg.lawnRounds || 0;
-      add('Lawn program (fertilizer & weed control)', lawnRound, n, `${n} rounds`, +cfg.lawnProdPerK * k);
-      if (q.grub) add('Grub control (applied with the May/June round)', lawnRound, 1, 'billed as its own application', 0);
+      const n = Math.max(0, (+cfg.lawnRounds || 0) - (q.grub ? 0 : 1));   // grub control is Round 4 of the program, not an extra (Devon, Dec 28 2026)
+      add(q.grub ? 'Lawn program (fertilizer, weed control & grub control)' : 'Lawn program (fertilizer & weed control)', lawnRound, n, `${n} rounds${q.grub ? ', Round 4 is grub control' : ', no grub control'}`, +cfg.lawnProdPerK * k);
     }
   }
   if (q.pick.LIME) { if (!k) miss.push('lawn sq ft'); else add('Lime', Math.max(+cfg.limeMin, +cfg.limeBase + +cfg.limePerK * k), 1); }
@@ -6783,7 +6781,7 @@ function renderQuote() {
       </div>
       <div style="font-weight:600;margin:12px 0 6px">Treatments</div>
       <div class="filter-pills">${T.map(([key, lab]) => `<button class="${q.pick[key] ? 'active' : ''}" onclick="quotePick('${key}')">${lab}</button>`).join('')}</div>
-      ${q.pick.LAWN ? `<label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-top:4px"><input type="checkbox" ${q.grub ? 'checked' : ''} onchange="quoteSet('grub', this.checked)"> Add grub control to the lawn program</label>` : ''}
+      ${q.pick.LAWN ? `<label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-top:4px"><input type="checkbox" ${q.grub ? 'checked' : ''} onchange="quoteSet('grub', this.checked)"> Grub control (Round 4 of the lawn program)</label>` : ''}
       ${q.pick.TS ? `<button class="btn secondary sm" style="margin-top:8px" onclick="sbId=null;navigateTo('shrubs')">Price shrubs plant by plant instead</button>` : ''}
     </div>
     <div class="card">
@@ -6812,7 +6810,7 @@ const SB_TYPES = { o:'Dormant oil', d:'Disease and leafminer', i:'Late spring in
   x:'Fungicide, insecticide, miticide as needed', f:'Feeding', w:'Winter protection spray', a:'Fall oil' };
 const SB_PLANS = { full:['o', 'd', 'i', 'm', 'l', 'f', 'w'], usual:['o', 'f', 'x', 'x', 'x', 'f', 'a'] };
 const SB_RATES = { s:2.25, t:28, fs:1.25, ft:25, min:70, disc:5, tax:6 };
-const SB_RATE_LABELS = [['s', 'Shrub, each spray $'], ['t', 'Small tree, each spray $'], ['fs', 'Shrub, feeding $'], ['ft', 'Small tree, feeding $'], ['min', 'Minimum for a round $'], ['disc', '% off when they get lawn too'], ['tax', 'Sales tax %'], ['soil', 'Soil test $'], ['lawnN', 'Lawn visits'], ['lawnBase', 'Lawn base $'], ['lawnPerK', 'Lawn per 1,000 sq ft $'], ['lawnMin', 'Lawn minimum per visit $']];
+const SB_RATE_LABELS = [['s', 'Shrub, each spray $'], ['t', 'Small tree, each spray $'], ['fs', 'Shrub, feeding $'], ['ft', 'Small tree, feeding $'], ['min', 'Minimum for a round $'], ['disc', '% off when they get lawn too'], ['tax', 'Sales tax %'], ['soil', 'Soil test $'], ['lawnN', 'Lawn rounds'], ['lawnBase', 'Lawn base $'], ['lawnPerK', 'Lawn per 1,000 sq ft $'], ['lawnMin', 'Lawn minimum per round $']];
 // [name, S shrub / T tree / N not treated, treatments it gets, other names, 1 = Claude's suggestion, not from Devon's own sheet]
 const SB_LIB = [
   ['taxus', 'S', 'oimlwf', 'yew,yews'], ['mugo pine', 'S', 'odif', 'mugo'], ['roses', 'S', 'odimlf', 'rose'], ['Japanese holly', 'S', 'odimlwf', 'jap holly,jap hollie'], ['holly', 'S', 'odlwf', 'american holly,blue holly'],
@@ -6944,7 +6942,7 @@ const sbClip = t => (navigator.clipboard ? navigator.clipboard.writeText(t) : Pr
 function sbCopy(r) { sbClip(sbDesc(sbCur(), r)); }
 function sbText(e) {
   const c = sbCalc(e), L = [];
-  if (c.lawn) L.push(`Lawn Care, ${e.rates.lawnN} visits at ${sbMoney(c.lawnEach)}: ${sbMoney(c.lawn)}`);
+  if (c.lawn) L.push(`Lawn Care, ${e.rates.lawnN} rounds at ${sbMoney(c.lawnEach)}: ${sbMoney(c.lawn)}`);
   c.rounds.forEach(x => L.push(`Tree & Shrub ${x.item}: ${sbMoney(x.price)}\n${sbDesc(e, x.r)}`));
   if (c.soil) L.push(`Soil Sample: ${sbMoney(c.soil)}`);
   L.push([`Subtotal: ${sbMoney(c.sub)}`, c.disc && `Discount: -${sbMoney(c.disc)}`, c.tax && `Tax: ${sbMoney(c.tax)}`, `Total: ${sbMoney(c.total)}`].filter(Boolean).join('\n'));
@@ -6990,7 +6988,7 @@ function renderShrubs() {
     <div class="section-label">${P.length ? '4. ' : ''}Lawn, soil test and total</div>
     <div class="card"><div class="input-group"><label>Lawn sq ft (blank for no lawn care)</label><input type="number" inputmode="numeric" min="0" value="${escHtml(String(e.lawn || ''))}" onchange="sbSet('lawn',sbNum(this.value)||'')"></div>
       <label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" ${e.soil ? 'checked' : ''} onchange="sbSet('soil',this.checked)"> Soil test</label>
-      <div style="margin-top:12px;font-size:14px">${[['Tree and shrub', c.ts], c.lawn && [`Lawn, ${e.rates.lawnN} visits at ${sbMoney(c.lawnEach)}`, c.lawn], c.soil && ['Soil test', c.soil], c.disc && [`${e.rates.disc}% off all but the lawn`, -c.disc], c.tax && [`Tax, ${e.rates.tax}%`, c.tax]].filter(Boolean).map(([t, v]) => `<div class="flex-between" style="${row}"><span>${t}</span><span>${v < 0 ? '-' : ''}${sbMoney(Math.abs(v))}</span></div>`).join('')}
+      <div style="margin-top:12px;font-size:14px">${[['Tree and shrub', c.ts], c.lawn && [`Lawn, ${e.rates.lawnN} rounds at ${sbMoney(c.lawnEach)}`, c.lawn], c.soil && ['Soil test', c.soil], c.disc && [`${e.rates.disc}% off all but the lawn`, -c.disc], c.tax && [`Tax, ${e.rates.tax}%`, c.tax]].filter(Boolean).map(([t, v]) => `<div class="flex-between" style="${row}"><span>${t}</span><span>${v < 0 ? '-' : ''}${sbMoney(Math.abs(v))}</span></div>`).join('')}
       <div class="flex-between" style="${row};font-weight:800;font-size:16px"><span>Total</span><span>${sbMoney(c.total)}</span></div></div>
       <button class="btn primary" style="margin-top:8px" onclick="sbCopyAll()">Copy the whole estimate</button></div>
     ${fold('rates', 'Prices for this estimate', `<div class="grid-2" style="margin-top:10px">${SB_RATE_LABELS.map(([k, t]) => `<div class="input-group"><label>${t}</label><input type="number" inputmode="decimal" step="any" min="0" value="${e.rates[k]}" onchange="sbRate('${k}',this.value)"></div>`).join('')}</div><div style="${dim};margin-bottom:8px">The tree price is for small trees. Price a big tree on its own.</div><button class="btn secondary sm" onclick="sbKeepRates()">Start new estimates with these</button>`)}
@@ -7319,7 +7317,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-28-c';
+var APP_BUILD = '2026-12-28-d';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
