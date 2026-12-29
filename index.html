@@ -6649,7 +6649,7 @@ const QUOTE_LAWN = [['Round 1 - Feb/Mar', 'Fertilizer for early spring green-up.
   ['Round 6 - Sept/Oct', 'Fall fertilizer with weed control as needed. Seeded areas only get fertilizer.'], ['Round 7 - Nov/Dec', 'Winterizer, the late fall fertilizer.']];
 const QUOTE_TS = ['Horticultural oil for egg masses and scale.', 'Spring fertilizer, to the root zone or as a foliar spray.', 'Fungicide, insecticide and miticide as needed.', 'Fungicide, insecticide and miticide as needed.', 'Fungicide, insecticide and miticide as needed.', 'Fall fertilizer, to the root zone or as a foliar spray.', 'Horticultural oil for scale.'];
 const QUOTE_ALL = [1, 2, 3, 4, 5, 6, 7], QUOTE_MAINT = [2, 3, 4, 6];
-const quoteNew = () => ({ cid:'', lawn:'', beds:'', lf:'', trees:'', nests:1, pick:{ LAWN:true }, rounds:QUOTE_ALL.slice(), ts:QUOTE_ALL.slice(), showSettings:false });
+const quoteNew = () => ({ cid:'', lawn:'', beds:'', lf:'', trees:'', nests:1, calc:'', pick:{ LAWN:true }, rounds:QUOTE_ALL.slice(), ts:QUOTE_ALL.slice(), showSettings:false });
 let quoteIn = quoteNew();
 function quoteRounds(k, list) { quoteIn[k] = list.slice(); renderQuote(); }
 function quoteTog(k, n) {
@@ -6699,7 +6699,7 @@ function quoteAddAround(v) { const c = parseFloat(v); if (!(c > 0)) return; quot
 function quoteLines() {
   const cfg = quoteCfg(), q = quoteIn, k = (+q.lawn || 0) / 1000, bk = (+q.beds || 0) / 1000, lf = +q.lf || 0, out = [], miss = [];
   const R = v => quoteRound(v, cfg);
-  const add = (label, per, visits, note, prod, rounds) => out.push({ label, per:R(per), visits, note:note || '', prod:prod || 0, rounds });
+  const add = (label, per, visits, note, prod, rounds) => out.push({ label, per:R(per), visits, note:note || '', prod:prod || 0, rounds, disc:evenDisc(R(per), cfg.prepayPct, cfg.taxPct) });
   const lawnRound = Math.max(+cfg.lawnMin, +cfg.lawnBase + +cfg.lawnPerK * k);
   if (q.pick.LAWN) {
     if (!k) miss.push('lawn sq ft');
@@ -6726,8 +6726,37 @@ function quoteLines() {
   if (q.pick.NEST) { const n = Math.max(1, +q.nests || 1); add(`Wasp / hornet nest${n > 1 ? 's' : ''}`, +cfg.nestFirst + (n - 1) * +cfg.nestExtra, 1, n > 1 ? `${n} nests` : ''); }
   if (q.pick.BARE) { if (!k) miss.push('area sq ft (uses the lawn box)'); else add('Bare ground / right of way', +cfg.bareBase + +cfg.barePerK * k, 1); }
   // totals the way his QuickBooks estimates add up: subtotal, prepay discount, then tax
-  const sub = sbCents(out.reduce((a, l) => a + l.per * l.visits, 0)), tx = v => sbCents(v * (+cfg.taxPct || 0) / 100), preSub = sbCents(sub * (1 - (+cfg.prepayPct || 0) / 100));
-  return { lines:out, miss:[...new Set(miss)], cfg, sub, tax:tx(sub), total:sbCents(sub + tx(sub)), pre:+cfg.prepayPct ? sbCents(preSub + tx(preSub)) : 0 };
+  const sub = sbCents(out.reduce((a, l) => a + l.per * l.visits, 0)), tx = v => sbCents(v * (+cfg.taxPct || 0) / 100), disc = sbCents(out.reduce((a, l) => a + l.disc * l.visits, 0)), preSub = sbCents(sub - disc);
+  return { lines:out, miss:[...new Set(miss)], cfg, sub, tax:tx(sub), total:sbCents(sub + tx(sub)), disc, pre:+cfg.prepayPct ? sbCents(preSub + tx(preSub)) : 0 };
+}
+
+// Pennies (Devon, Dec 28 2026): QuickBooks figures sales tax on every invoice and rounds it, so a season paid up front came out a cent or two
+// away from its own invoices. If the price after the discount taxes to a whole cent, they always agree. At 6% that means every half dollar.
+const taxEven = (net, tax) => Math.round(net * 100) * Math.round((+tax || 0) * 1000) % 100000 === 0;
+function evenDisc(price, pct, tax) {
+  if (!(price > 0) || !(+pct > 0)) return 0;
+  const d = sbCents(price * pct / 100);
+  for (let c = 0; c < 100; c++) if (taxEven(price - d - c / 100, tax)) return sbCents(d + c / 100);
+  return d;
+}
+const half = v => Math.round(v * 2 + 1e-9) / 2;
+// "74x4, 25" = four visits at $74 and one at $25. Returns [{p, n}], or null when something can't be read.
+function quoteCalcRead(t) {
+  const a = String(t || '').toLowerCase().replace(/\$/g, '').replace(/\s*[x×*]\s*/g, 'x').split(/[,;\s]+/).filter(Boolean).map(b => { const m = /^(\d*\.?\d+)(?:x(\d+))?$/.exec(b); return m && +m[1] > 0 && (!m[2] || +m[2] > 0) ? { p:sbCents(+m[1]), n:m[2] ? +m[2] : 1 } : null; });
+  return a.includes(null) ? null : a;
+}
+function quoteCalc(t) {
+  const L = quoteCalcRead(t), cfg = quoteCfg(); if (!L || !L.length) return L;
+  L.forEach(x => { x.d = evenDisc(x.p, cfg.prepayPct, cfg.taxPct); });
+  const sub = sbCents(L.reduce((a, x) => a + x.p * x.n, 0)), disc = sbCents(L.reduce((a, x) => a + x.d * x.n, 0)), net = sbCents(sub - disc);
+  return Object.assign(L, { sub, disc, total:sbCents(net + sbCents(net * (+cfg.taxPct || 0) / 100)), inv:x => sbCents(x.p - x.d + sbCents((x.p - x.d) * (+cfg.taxPct || 0) / 100)) });
+}
+function quoteCalcHtml(t, cfg) {
+  const L = quoteCalc(t), row = 'border-top:1px solid var(--border);padding:7px 0;font-size:14px';
+  if (!L) return `<p style="color:var(--warn);font-size:13px;margin:8px 0 0">Use a price, or a price x visits, like 74x4, 25</p>`;
+  if (!L.length) return '';
+  return L.map(x => `<div class="flex-between" style="${row}"><span>${sbMoney(x.p)} visit${x.n > 1 ? `, ${x.n} times` : ''}<div style="font-size:12px;color:var(--text-dim)">invoice comes to ${sbMoney(L.inv(x))}</div></span><strong>${sbMoney(x.d)} off each</strong></div>`).join('')
+    + `<div class="flex-between" style="${row};font-weight:700"><span>Discount to type on the estimate</span><span>${sbMoney(L.disc)}</span></div><div class="flex-between" style="${row}"><span>They pay up front${+cfg.taxPct ? ', with tax' : ''}</span><strong>${sbMoney(L.total)}</strong></div>`;
 }
 
 function quoteSet(field, val) { quoteIn[field] = val; renderQuote(); }
@@ -6771,7 +6800,7 @@ function quoteCopy() {
 
 function renderQuote() {
   const el = document.getElementById('page-quote'); if (!el) return;
-  const q = quoteIn, { lines, miss, cfg, sub, tax, total, pre } = quoteLines();
+  const q = quoteIn, { lines, miss, cfg, sub, tax, total, pre, disc } = quoteLines();
   const custs = (STATE.customers || []).slice().sort((a, b) => String(a.Name || a.name || '').localeCompare(String(b.Name || b.name || '')));
   const T = [['LAWN','Lawn program'],['LIME','Lime'],['AOS','Aeration & seed'],['NUT','Nutsedge'],['SOIL','Soil test'],['PEST','Perimeter pest'],['MOSQ','Mosquito'],['TS','Tree & shrub'],['DBH','Tree soil drench (DBH)'],['NEST','Wasp / hornet nest'],['BARE','Bare ground']];
   const pills = k => `<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px">${QUOTE_ALL.map(n => { const v = q[k].includes(n); return `<button aria-pressed="${v}" aria-label="Round ${n}" onclick="quoteTog('${k}',${n})" style="min-height:38px;border-radius:8px;font-weight:700;cursor:pointer;border:1px solid ${v ? 'var(--accent)' : 'var(--border)'};background:${v ? 'var(--accent)' : 'var(--bg-input)'};color:${v ? 'var(--bg)' : 'var(--text-dim)'}">${n}</button>`; }).join('')}</div>`;
@@ -6821,6 +6850,13 @@ ${q.pick.LAWN ? `<div style="font-weight:600;margin:12px 0 6px">Lawn rounds</div
       </div>
       <p style="font-size:11px;color:var(--text-muted);margin-top:8px">An estimate, not a bill. Treatments follow the product label for the site and target.</p>
     </div>
+    ${+cfg.prepayPct ? `<div class="card" id="q-qb"><h3 style="margin-top:0">Prepay discount for QuickBooks</h3>
+      <p style="font-size:13px;color:var(--text-dim);line-height:1.5;margin-top:0">Tap the $ next to Discount, not the %, and type these. The estimate and all the invoices then add up to the same penny. It's ${cfg.prepayPct}% off each visit, rounded up a little. This part is not copied to the customer.</p>
+      ${pre ? `${lines.map(l => `<div class="flex-between" style="border-top:1px solid var(--border);padding:7px 0;font-size:14px"><span>${escHtml(l.label)}${l.visits > 1 ? (l.rounds ? ', each round' : ', each visit') : ''}</span><strong>${sbMoney(l.disc)}</strong></div>`).join('')}
+      <div class="flex-between" style="border-top:1px solid var(--border);padding:7px 0;font-size:14px;font-weight:700"><span>On the estimate</span><span>${sbMoney(disc)}</span></div>` : ''}
+      <div class="input-group" style="margin-top:14px"><label>Current customer: type their prices x visits</label><input type="text" id="q-calc" autocomplete="off" value="${escHtml(q.calc || '')}" placeholder="e.g. 74x4, 25" onchange="quoteSet('calc', this.value)"></div>
+      ${q.calc ? quoteCalcHtml(q.calc, cfg) : ''}
+      <p style="font-size:12px;color:var(--text-dim);margin:8px 0 0">Two rounds or services on one invoice: add their discounts together.</p></div>` : ''}
     ${settings}`;
 }
 
@@ -6967,12 +7003,12 @@ function sbCalc(e) {
   const R = e.rates, P = sbPlants(e);
   const rounds = SB_ROUNDS.map((item, r) => {
     let s = 0, t = 0; P.forEach(x => { if (x.p.r[r]) { if (x.p.t === 'S') s += x.n; if (x.p.t === 'T') t += x.n; } });
-    const feed = e.types[r] === 'f', raw = sbCents(s * (feed ? R.fs : R.s) + t * (feed ? R.ft : R.t));
+    const feed = e.types[r] === 'f', raw = half(s * (feed ? R.fs : R.s) + t * (feed ? R.ft : R.t));   // to the half dollar, so the tax on each invoice comes out even
     return { r, item, s, t, price:s + t ? Math.max(raw, sbCents(+R.min || 0)) : 0, atMin:!!(s + t) && raw < +R.min };
   });
-  const k = sbNum(e.lawn) / 1000, lawnEach = k ? sbCents(Math.max(+R.lawnMin, +R.lawnBase + +R.lawnPerK * k)) : 0, lawn = sbCents(lawnEach * R.lawnN), soil = e.soil ? +R.soil : 0;
-  const ts = sbCents(rounds.reduce((a, x) => a + x.price, 0)), sub = sbCents(ts + lawn + soil), disc = lawn && ts ? sbCents((ts + soil) * R.disc / 100) : 0, tax = sbCents((sub - disc) * R.tax / 100);
-  return { rounds:rounds.filter(x => x.price), ts, lawnEach, lawn, soil, sub, disc, tax, total:sbCents(sub - disc + tax), ask:P.filter(x => !x.p.t || (x.p.t !== 'N' && !x.p.r.some(Boolean))) };
+  const k = sbNum(e.lawn) / 1000, lawnEach = k ? half(Math.max(+R.lawnMin, +R.lawnBase + +R.lawnPerK * k)) : 0, lawn = sbCents(lawnEach * R.lawnN), soil = e.soil ? +R.soil : 0;
+  const ts = sbCents(rounds.reduce((a, x) => a + x.price, 0)), sub = sbCents(ts + lawn + soil), off = v => lawn && ts ? evenDisc(v, R.disc, R.tax) : 0, soilOff = off(soil), disc = sbCents(rounds.reduce((a, x) => a + (x.off = off(x.price)), 0) + soilOff), tax = sbCents((sub - disc) * R.tax / 100);
+  return { rounds:rounds.filter(x => x.price), ts, lawnEach, lawn, soil, sub, disc, soilOff, tax, total:sbCents(sub - disc + tax), ask:P.filter(x => !x.p.t || (x.p.t !== 'N' && !x.p.r.some(Boolean))) };
 }
 // label checks. For Devon only, never copied. PureSpray 10E (98% mineral oil): EPA label 69526-5, Nov 2023. Winter spray: Vapor Gard label.
 function sbWarn(e) {
@@ -7036,7 +7072,7 @@ function renderShrubs() {
     ${warn.length ? `<div class="card" style="border-left:3px solid var(--warn)"><strong>Label checks</strong> <span style="${dim}">only you see these</span><ul style="margin:6px 0 0;padding-left:18px;font-size:13px;line-height:1.5">${warn.map(w => `<li>${escHtml(w)}</li>`).join('')}</ul></div>` : ''}
     <div class="section-label">3. QuickBooks lines</div>
     ${c.rounds.map(x => `<div class="card" style="padding:12px"><div class="flex-between" style="gap:8px"><strong>${x.item}</strong><strong>${sbMoney(x.price)}</strong></div>
-      <div style="${dim}">${SB_TYPES[e.types[x.r]]} · ${[x.s && x.s + (x.s === 1 ? ' shrub' : ' shrubs'), x.t && x.t + (x.t === 1 ? ' tree' : ' trees')].filter(Boolean).join(', ')}${x.atMin ? ' · your minimum for a round' : ''}</div>
+      <div style="${dim}">${SB_TYPES[e.types[x.r]]} · ${[x.s && x.s + (x.s === 1 ? ' shrub' : ' shrubs'), x.t && x.t + (x.t === 1 ? ' tree' : ' trees')].filter(Boolean).join(', ')}${x.atMin ? ' · your minimum for a round' : ''}</div>${x.off ? `<div style="font-size:13px;margin-top:4px">Discount to type on this invoice: <strong>${sbMoney(x.off)}</strong></div>` : ''}
       <textarea aria-label="First line for the customer" class="vt-area" rows="${(e.say[x.r] || sbAuto(e, x.r)).length > 66 ? 3 : 2}" style="margin:8px 0 6px" onchange="sbSay(${x.r},this.value)">${escHtml(e.say[x.r] || sbAuto(e, x.r))}</textarea>
       <div style="font-size:13px;line-height:1.5;white-space:pre-line">${escHtml(sbWhere(e, x.r).join('\n'))}</div>
       <button class="btn primary sm" style="margin-top:8px" onclick="sbCopy(${x.r})">Copy description</button></div>`).join('')}`}
@@ -7045,6 +7081,7 @@ function renderShrubs() {
       <label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" ${e.soil ? 'checked' : ''} onchange="sbSet('soil',this.checked)"> Soil test</label>
       <div style="margin-top:12px;font-size:14px">${[['Tree and shrub', c.ts], c.lawn && [`Lawn, ${e.rates.lawnN} rounds at ${sbMoney(c.lawnEach)}`, c.lawn], c.soil && ['Soil test', c.soil], c.disc && [`${e.rates.disc}% off all but the lawn`, -c.disc], c.tax && [`Tax, ${e.rates.tax}%`, c.tax]].filter(Boolean).map(([t, v]) => `<div class="flex-between" style="${row}"><span>${t}</span><span>${v < 0 ? '-' : ''}${sbMoney(Math.abs(v))}</span></div>`).join('')}
       <div class="flex-between" style="${row};font-weight:800;font-size:16px"><span>Total</span><span>${sbMoney(c.total)}</span></div></div>
+      ${c.disc ? `<p style="${dim};line-height:1.5;margin:8px 0 0">In QuickBooks, tap the $ next to Discount and type ${sbMoney(c.disc)} on the estimate${c.soilOff ? `, and ${sbMoney(c.soilOff)} on the soil test invoice` : ''}. The invoices then add up to the estimate to the penny.</p>` : ''}
       <button class="btn primary" style="margin-top:8px" onclick="sbCopyAll()">Copy the whole estimate</button></div>
     ${!P.length ? '' : `<div class="section-label">5. When they say yes</div>
     <div class="card" style="${e.on ? 'border-left:3px solid var(--accent)' : ''}">${e.on ? `<div style="font-size:14px"><strong>On the Schedule since ${fmtDateFull(e.on)}.</strong> The rounds, the texts and the stops follow this estimate, with the plants to treat on each stop.</div><button class="btn secondary sm" style="margin-top:8px" onclick="sbOff()">Take it off the Schedule</button>`
@@ -7375,7 +7412,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-28-f';
+var APP_BUILD = '2026-12-28-g';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
