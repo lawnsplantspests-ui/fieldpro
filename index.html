@@ -5842,7 +5842,10 @@ const QR = {
     ['birds', 'Birds', "It depends on the bird, how high up it is and how much has to be closed off, so I price it after a look. Can you send me a photo and the address?"],
     ['pets', 'Kids and pets', "I follow the product label on every treatment, and I'll tell you how long to keep kids and pets off the treated area before I start."],
     ['when', 'When can you come out?', "I do most of my work Monday through Friday. What days work for you, and is there a gate or a dog I should know about?"],
-    ['pay', 'How do I pay?', "You pay as you go, after each visit. I take cash, check, Venmo or a card."],
+    ['pay', 'How do I pay?', "You pay as you go, after each visit. Cash and check have no fee. You can also pay online from the invoice with a card, Apple Pay, Venmo or PayPal, and that adds 4%."],
+    ['rounds', 'How many lawn visits?', "The full program is 7 rounds over 6 visits, February or March into November. The maintenance program is 4 rounds over 3 visits: spring, early summer and fall. You can also pick the rounds you want. Which one sounds right for your lawn?"],
+    ['mulch', 'Mowing or mulch', "I don't do mowing, trimming or mulch. I can treat the weeds in your mulched beds, and I price that separately. Want me to add it to your estimate?"],
+    ['gravel', 'Weeds in gravel', "The best way to keep gravel clear is to stop the weeds before they come up. I'm licensed for bare ground work. I usually have what I need on the truck, and I price it separately from the lawn. Send me the address and about how big the area is and I'll get you a price."],
     ['notours', 'Mice, rats or roaches', "Sorry, I don't do mice, rats or roaches. You'd want a company that does indoor pest control for that. If you need anything for the lawn or outside, I'm happy to help."],
   ],
   apiary: [
@@ -7414,7 +7417,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-29-a';
+var APP_BUILD = '2026-12-29-b';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
