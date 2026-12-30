@@ -449,6 +449,7 @@ a.btn{text-decoration:none}
       <div id="page-offers" class="page"></div>
       <div id="page-reviews" class="page"></div>
       <div id="page-callers" class="page"></div>
+      <div id="page-goback" class="page"></div>
       <div id="page-buy" class="page"></div>
       <div id="page-timing" class="page"></div>
       <div id="page-replies" class="page"></div>
@@ -859,6 +860,7 @@ const NAV_ITEMS = [
 // Secondary — still reachable, just out of the way
 const NAV_MORE = [
   { key:'callers',   label:'Callers',    emoji:'📞' },
+  { key:'goback',    label:'Go back',    emoji:'↩️' },
   { key:'offers',    label:'Offers',     emoji:'🎯' },
   { key:'replies',   label:'Replies',    emoji:'💬' },
   { key:'reviews',   label:'Reviews',    emoji:'⭐' },
@@ -967,6 +969,7 @@ function renderCurrentPage() {
       case 'offers': renderOffers(); break;
       case 'reviews': renderReviews(); break;
       case 'callers': renderCallers(); break;
+      case 'goback': renderGoBack(); break;
       case 'replies': renderReplies(); break;
       case 'routes': renderRoutes(); break;
       case 'customers': renderCustomers(); break;
@@ -1198,7 +1201,7 @@ function renderWorkboard() {
   const tab = WB_TABS.find(t => t.key === wbTab) || WB_TABS[0];
   if (tab.key === 'today') {
     wxEnsure();
-    body = ldTodayHtml() + rainUndoHtml() + (todayRoutes.length ? todayRoutes.map(rt => {
+    body = gbTodayHtml() + ldTodayHtml() + rainUndoHtml() + (todayRoutes.length ? todayRoutes.map(rt => {
       const left = (rt.stops || []).filter(st => st.status !== 'completed').length;
       const stops = (rt.stops || []).filter(st => !q || (st.customerName || '').toLowerCase().includes(q));
       return todayWxHtml(rt) + `<div class="card clickable" onclick="navigateTo('routes')" style="border-left:3px solid var(--accent)">
@@ -1385,6 +1388,7 @@ function renderCustomerDetail(el) {
       </div>
       <div class="flex-row gap-6">
         ${isInactive(cid) ? '' : `<button class="btn primary sm" onclick="showScheduleWork('${cid}')">📅 Schedule work</button>`}
+        <button class="btn secondary sm" onclick="gbNew('${cid}')" title="A job you couldn't do when you got there">↩ Go back</button>
         <button class="btn secondary sm" onclick="vtOpen('${cid}')">💬 Text</button>
         <button class="btn secondary sm" onclick="showLocationEditor('${cid}')">📍 Location</button>
         <button class="btn secondary sm" onclick="recOpen(${escHtml(JSON.stringify(name)).replace(/"/g, '&quot;')})">📄 Treatment record</button>
@@ -1407,6 +1411,7 @@ function renderCustomerDetail(el) {
 
     ${notes ? `<div class="card mb-16"><div style="font-size:13px;color:var(--text-dim)"><strong style="color:var(--text)">Notes:</strong> ${escHtml(notes)}</div></div>` : ''}
 
+    ${gbCustHtml(cid)}
     ${schedCustomerCard(cid)}
 
     <div class="flex-between" style="margin:18px 0 10px">
@@ -3355,7 +3360,8 @@ function renderRouteDetail(el) {
           <button class="btn ghost sm" onclick="schedToggleBare('${s.customerId}')" title="${bareOf(s.customerId) ? 'Clear the bare spots note' : 'Mark bare spots / drought damage'}">🟫 Bare spots${bareOf(s.customerId) ? ' ✓' : ''}</button>
           ${s.status !== 'completed' ? `<button class="btn success sm" onclick="completeRouteStop('${rt.id}',${i})">✓ Done</button>` : `<button class="btn ghost sm" onclick="undoRouteStop('${rt.id}',${i})">Undo</button>`}
           ${s.status !== 'completed' && appleMapsUrl(s) ? `<a class="btn ghost sm" href="${escHtml(appleMapsUrl(s))}" target="_blank" rel="noopener" title="Apple Maps directions">🚗 Directions</a>` : ''}
-          ${s.status !== 'completed' ? `<button class="btn ghost sm" onclick="routeMoveStop('${rt.id}',${i})" title="Move to another day">↪ Move</button>` : ''}
+          ${s.status !== 'completed' ? `<button class="btn ghost sm" onclick="routeMoveStop('${rt.id}',${i})" title="Move to another day">↪ Move</button>
+            <button class="btn ghost sm" onclick="gbStop('${rt.id}',${i})" title="Gate locked, dog out, too wet: keep it on the Go back list">✋ Couldn't do it</button>` : ''}
           <button class="btn ghost sm" onclick="removeRouteStop('${rt.id}',${i})" style="color:var(--danger)" title="Remove stop">✕</button>
         </div>
       </div>
@@ -3514,6 +3520,7 @@ function completeRouteStop(routeId, stopIdx) {
   // work that is not in the LPP Log (seed, anti-desiccant, ...) is recorded as done here
   if (stop.items) stop.items.filter(x => x.manual).forEach(x => { ensurePlan(String(stop.customerId)).done[x.period + ':' + x.code] = schedToday(); });
   else if (stop.code === 'SEED' && stop.period) ensurePlan(String(stop.customerId)).done[stop.period + ':SEED'] = schedToday();
+  gbStopDone(stop);
   saveState();
   renderRoutes();
 }
@@ -3525,6 +3532,7 @@ function undoRouteStop(routeId, stopIdx) {
   rt.stops[stopIdx].completedDate = null;
   const us = rt.stops[stopIdx];
   { const pl = getPlan(String(us.customerId)); if (pl && pl.done) { if (us.items) us.items.filter(x => x.manual).forEach(x => { delete pl.done[x.period + ':' + x.code]; }); else if (us.code === 'SEED' && us.period) delete pl.done[us.period + ':SEED']; } }
+  gbStopDone(us, true);
   saveState();
   renderRoutes();
 }
@@ -4250,6 +4258,7 @@ function logDoneSince(name, code, since) {
 // counts work from the day it was planned: Devon pulls stops forward (Oct 5 2026 he did 9 stops planned for Oct 7-13).
 function syncRoutesFromLog() {
   let changed = 0;
+  gbSync();
   STATE.routes.forEach(rt => (rt.stops || []).forEach(stop => {
     if (stop.status === 'completed' || !rt.date) return;
     const items = (stop.items || [{ code:stop.code }]).filter(it => it.code && loggableCode(it.code));
@@ -4855,6 +4864,8 @@ function roundWorkLeftHtml(S, today = schedToday()) {
 // Why a round shows as missed, read from the customer's LPP Log entries this year, and the quick fixes.
 // Missed = on their program, the window closed over LATE_GRACE_DAYS ago, nothing logged counts as that round.
 function missedHint(i, row, log) {
+  const gbr = gbAll().filter(r => String(r.cid) === String(i.cid) && (r.work || []).some(w => w.code === i.code && w.period === i.period)).sort((a, b) => b.d.localeCompare(a.d))[0];
+  if (gbr) return "Couldn't do it " + fmtDate(gbr.d) + ': ' + gbReason(gbr) + (gbOpen(gbr) ? '. Still on the Go back list.' : gbr.status === 'dropped' ? '. Marked not doing it.' : '.');
   const lawn = log.filter(e => { const k = svcCode(e.s); return k && k !== 'PEST'; }).sort((a, b) => a.d.localeCompare(b.d));
   const guessed = row && row.trackSource === 'history' && !i.svcKey ? ' (Program guessed from the log: set it on their card if that is wrong.)' : '';
   if (i.manual) return 'Not marked done in FieldPro' + (i.svcKey === 'TS' || i.svcKey === 'ADES' ? ' (oil and fertilizer rounds are never in the LPP Log, so they have to be marked done here).' : ', and nothing in the LPP Log matched its window.');
@@ -5619,7 +5630,7 @@ function showCallAhead(kind, key) {
     return `<div class="card" style="padding:10px 12px;margin-bottom:6px;${r.sent ? 'opacity:.6' : ''}">
       <div class="flex-between" style="gap:8px;flex-wrap:wrap"><div style="font-weight:700;font-size:13px">${r.sent ? '✓ ' : ''}${escHtml(c.Name || c.name)}</div>
         <div class="flex-row gap-6" style="flex-wrap:wrap">${send}
-        <button class="btn ghost sm" onclick="smsCopy(${i})">Copy</button></div></div>
+        <button class="btn ghost sm" onclick="smsCopy(${i})">Copy</button></div></div>${gbHintHtml(r.cid)}
       <div style="font-size:12px;color:var(--text-dim);margin-top:4px;white-space:pre-line">${escHtml(body)}</div></div>`;
   }).join('');
   showModal('Call-ahead texts — ' + smsWhen(src.date), `
@@ -5683,9 +5694,10 @@ function smsTapStop(rid, i, n) {
 }
 // what a stop needs at the curb: the customer's property notes and a call button (GroundsRoute-style stop card)
 function stopNoteHtml(s, max) {
-  let n = custNotes(s.customerId); if (!n) return '';
+  const h = gbHintHtml(s.customerId);
+  let n = custNotes(s.customerId); if (!n) return h;
   if (max && n.length > max) n = n.slice(0, max - 1) + '…';
-  return `<div style="font-size:12px;color:var(--warn);margin-top:2px;text-decoration:none">📝 ${escHtml(n)}</div>`;
+  return `<div style="font-size:12px;color:var(--warn);margin-top:2px;text-decoration:none">📝 ${escHtml(n)}</div>${h}`;
 }
 function callStopBtn(s) {
   const ph = smsPhone(custById(s.customerId));   // the first number when the cell has two
@@ -5700,6 +5712,8 @@ const REVIEW_LINK = 'https://g.page/r/CU6D7DdjSKmQEBM/review';
 const VT = {
   otw:   { label:'On my way',  cfg:'txtOtw',    use:'{name}, {service} and {min}', tpl:"Hey {name}!\n\nI'm on my way over for your {service}. I should be there in about {min} minutes." },
   done:  { label:'All done',   cfg:'txtDone',   use:'{name} and {service}', tpl:'Hey {name}!\n\nYour {service} is done. Any questions let me know.' },
+  back:  { label:"Couldn't get in", cfg:'txtBack', use:'{name}, {service} and {reason}', tpl:'Hey {name}!\n\nI stopped by for your {service} but {reason}. What day works best for me to come back?' },
+  backwx:{ label:"Couldn't do it", cfg:'txtBackWx', use:'{name}, {service}, {reason} and {when}', tpl:"Hey {name}!\n\nI stopped by for your {service} but {reason}. I'll be back {when}." },
   review:{ label:'Review ask', cfg:'txtReview', use:'{name} and {link}', tpl:"Hi {name}, it's Devon from Lawns Plants & Pests. Thanks for having me out this past year. If you have a minute, a Google review helps me a lot: {link}" },
 };
 const vtTpl = kind => getPlanCfg()[VT[kind].cfg] || VT[kind].tpl;
@@ -5708,12 +5722,16 @@ const vtStop = () => { const rt = vt && vt.rid && STATE.routes.find(r => r.id ==
 function vtLogs(c) { const k = nameKey(c && (c.Name || c.name)); return k ? Object.values(TREATLOG.tabs || {}).flat().filter(e => e.k === k) : []; }
 // what the visit is: the route stop's work, or today's entries in the LPP Log, or just "service visit"
 function vtCodes(c) {
+  const b = vt && vt.gb && gbBy(vt.gb); if (b) return (b.work || []).map(w => w.code).filter(Boolean);
   const s = vtStop();
   if (s) { const a = (s.items || [{ code:s.code }]).map(x => x.code).filter(Boolean); if (a.length) return a; }
   const t = schedToday(), a = vtLogs(c).filter(e => e.d === t).map(e => svcCode(e.s) || (/mosquito/i.test(e.s) ? 'MOSQ' : /aerat|seed/i.test(e.s) ? 'SEED' : 'JOB'));
   return a.length ? [...new Set(a)] : ['JOB'];
 }
 function vtBody(c, kind) {
+  const b = vt && vt.gb && gbBy(vt.gb);
+  if (b) return vtTpl(kind).replace(/\{name\}/g, () => smsName(c) || 'there').replace(/\{reason\}/g, () => gbWhy(b)[2]).replace(/\{when\}/g, () => b.next === schedToday() ? 'later today' : smsWhen(b.next))
+    .replace(/\{service\}/g, () => (b.work || []).length ? smsServicePhrase(vtCodes(c), custIdStr(c)) : 'visit');
   return vtTpl(kind).replace(/\{name\}/g, () => smsName(c) || 'there').replace(/\{service\}/g, () => smsServicePhrase(vtCodes(c), custIdStr(c)))
     .replace(/\{min\}/g, String((vt && vt.min) || 20)).replace(/\{link\}/g, REVIEW_LINK);
 }
@@ -5721,7 +5739,7 @@ function vtOpen(cid, kind, rid, i) { vt = { cid:String(cid), kind:kind || 'otw',
 function vtShow() {
   const c = vt && custById(vt.cid); if (!c) { alert('Customer not found.'); return; }
   const phones = smsPhones(c), mails = smsEmails(c), rv = reviewOf(vt.cid);
-  const kinds = vt.rid ? ['otw', 'done'] : ['otw', 'done', 'review'];
+  const kinds = vt.gb ? ['back', 'backwx'] : vt.rid ? ['otw', 'done'] : ['otw', 'done', 'review'];
   showModal('Text ' + escHtml(c.Name || c.name), `
     <div class="filter-pills">${kinds.map(k => `<button class="${vt.kind === k ? 'active' : ''}" onclick="vt.kind='${k}';vtShow()">${VT[k].label}</button>`).join('')}</div>
     ${vt.kind === 'otw' ? `<div class="filter-pills">${[10, 15, 20, 30, 45, 60].map(m => `<button class="${vt.min === m ? 'active' : ''}" onclick="vt.min=${m};vtShow()">${m} min</button>`).join('')}</div>` : ''}
@@ -5746,6 +5764,7 @@ function vtSaveTpl(kind) {
 function vtMark() {
   const s = vtStop(), t = schedToday();
   if (vt.kind === 'review') { reviewSet(vt.cid, 'asked'); return; }
+  if (vt.gb) { const b = gbBy(vt.gb); if (b) { b.texted = t; saveState(); renderCurrentPage(); } return; }
   if (s) { s[vt.kind === 'otw' ? 'otwSent' : 'doneSent'] = t; saveState(); renderCurrentPage(); }
 }
 function vtSend(n) {
@@ -5906,6 +5925,194 @@ function renderReplies() {
     <div id="qr-list"></div>`;
   qrList();
 }
+
+// ══════════ GO BACK ══════════
+// A stop that couldn't be done (gate locked, dog out, too wet) keeps its reason and a day to try again, and stays on this
+// list until the work is done. One record each (kind 'back' in customerPrograms):
+// { cid, name, d:day tried, why, note, next:day to try again, work:[{code,period,manual}], label, what:his own words, status }.
+// It closes by itself when the LPP Log shows the work or the stop is marked done. An access problem (gate, dog, nobody
+// home) also shows at the customer's later stops and on the call-ahead list. (Built Dec 30 2026, after a locked gate
+// pushed a fall job into the next year.)
+const GB_WHY = [   // [key, button, how the text says it, access problem?]
+  ['gate', 'Gate locked', 'the gate was locked', 1], ['dog', 'Dog was out', 'the dog was out', 1], ['home', 'Nobody home', 'nobody was home', 1],
+  ['way', 'Something in the way', 'there were some things in the way', 1], ['mow', 'Just mowed', 'the lawn was just mowed and I need it a little longer'],
+  ['wet', 'Too wet', 'it was too wet'], ['wind', 'Too windy', 'it was too windy to spray'], ['other', 'Something else', "I couldn't get it done"]];
+const gbWhy = r => GB_WHY.find(w => w[0] === r.why) || GB_WHY[GB_WHY.length - 1];
+const gbAll = () => STATE.customerPrograms.filter(p => p.kind === 'back');
+const gbBy = id => gbAll().find(r => r.id === id);
+const gbOpen = r => r.status === 'open';
+const gbName = r => { const c = custById(r.cid); return (c && (c.Name || c.name)) || r.name || ''; };
+const gbWork = r => [r.label, r.what].filter(Boolean).join(', ') || 'Visit';
+const gbReason = r => r.why === 'other' && r.note ? r.note : gbWhy(r)[1] + (r.note ? '. ' + r.note : '');
+const gbStopHas = (st, r) => String(st.customerId) === String(r.cid) && (r.work || []).some(w => (st.items || [{ code:st.code, period:st.period }]).some(it => it.code === w.code && (it.period || '') === (w.period || '')));
+// the day it is already planned for, if a route still has it
+function gbRoute(r) {
+  const t = schedToday();
+  return STATE.routes.filter(rt => (rt.date || '') >= t && (rt.stops || []).some(st => st.status !== 'completed' && gbStopHas(st, r))).map(rt => rt.date).sort()[0] || '';
+}
+const gbDue = () => { const t = schedToday(); return gbAll().filter(r => gbOpen(r) && (r.next || '') <= t && !gbRoute(r)).sort((a, b) => (a.next || '').localeCompare(b.next || '')); };
+// the day all of its work got done, from the LPP Log or a Mark done; work he typed in himself is only closed by hand
+function gbDoneDay(r) {
+  if (!(r.work || []).length || r.what) return '';
+  const pl = getPlan(String(r.cid)), nm = gbName(r), ds = r.work.map(w => {
+    const m = pl && pl.done && pl.done[w.period + ':' + w.code];
+    return (loggableCode(w.code) && logDoneSince(nm, w.code, r.had ? addDays(r.d, 1) : r.d)) || (m && m >= r.d ? m : '');
+  });
+  return ds.every(Boolean) ? ds.sort().pop() : '';
+}
+function gbSync() {
+  let n = 0;
+  gbAll().filter(gbOpen).forEach(r => { const d = gbDoneDay(r); if (d) { r.status = 'done'; r.closed = d; r.via = 'log'; n++; } });
+  if (n) saveState();
+  return n;
+}
+// ✓ Done / Undo on a route stop
+function gbStopDone(st, undo) {
+  gbAll().filter(r => gbStopHas(st, r) && !r.what && (undo ? r.via === 'stop' : gbOpen(r))).forEach(r => {
+    if (undo) { r.status = 'open'; delete r.closed; delete r.via; } else { r.status = 'done'; r.closed = schedToday(); r.via = 'stop'; }
+  });
+}
+// the last access problem in about a year, so he can ask for the gate before he drives there
+function gbHint(cid) {
+  const from = addDays(schedToday(), -400);
+  return gbAll().filter(r => String(r.cid) === String(cid) && gbWhy(r)[3] && r.d >= from).sort((a, b) => b.d.localeCompare(a.d))[0] || null;
+}
+function gbHintHtml(cid) {
+  const r = gbHint(cid);
+  return r ? `<div style="font-size:12px;color:var(--warn);margin-top:2px;text-decoration:none">🔒 ${escHtml(fmtDate(r.d) + ': ' + gbReason(r))}</div>` : '';
+}
+
+// ── the form: from a route stop (rid, i), from a customer's page (cid), or changing one (id) ──
+let gb = null;
+function gbStop(rid, i) {
+  const rt = STATE.routes.find(x => x.id === rid), s = rt && rt.stops[i]; if (!s) return;
+  const its = (s.items && s.items.length ? s.items : [{ code:s.code, period:s.period }]).filter(x => x.code), lb = String(s.roundName || '').split(' + ');
+  gb = { rid, i, sid:String(s.customerId), cid:String(s.customerId), d:schedToday(), why:'', note:'', what:its.length ? '' : (s.roundName || ''), next:gbTomorrow(),
+    work:its.map((x, k) => ({ code:x.code, period:x.period, manual:!!x.manual, on:true, label:lb.length === its.length ? lb[k] : codeShort(x.code) })) };
+  gbForm();
+}
+function gbNew(cid) {
+  cid = String(cid);
+  const row = buildSchedule().rows.find(r => r.cid === cid);
+  gb = { cid, d:schedToday(), why:'', note:'', what:'', next:gbTomorrow(),
+    work:(row ? row.rounds : []).filter(r => ['late', 'due', 'consider', 'missed'].includes(r.status)).map(r => ({ code:r.code, period:r.period, manual:!!r.manual, on:false, label:r.label })) };
+  gbForm();
+}
+function gbEdit(id) {
+  const r = gbBy(id); if (!r) return;
+  gb = { id, cid:String(r.cid), d:r.d, why:r.why, note:r.note || '', what:r.what || '', next:r.next, work:null, label:r.label };
+  gbForm();
+}
+const gbTomorrow = () => nextWorkday(addDays(schedToday(), 1), getPlanCfg().satOk);
+function gbSpring() { const t = schedToday(), y = +t.slice(0, 4), m = y + '-03-01'; return m > t ? m : (y + 1) + '-03-01'; }
+function gbSet(k, v) { gb[k] = v; if (k === 'why' || k === 'next') gbForm(); }
+function gbForm() {
+  const g = gb, c = custById(g.cid), t = schedToday(), routed = !!g.rid;
+  const old = document.querySelector('#modal-container .modal'), top = old ? old.scrollTop : 0;
+  const days = [[t, 'Later today'], [gbTomorrow(), dayShort(gbTomorrow())], [nextWorkday(addDays(t, 7), getPlanCfg().satOk), 'In a week'], [nextWorkday(addDays(t, 14), getPlanCfg().satOk), 'In 2 weeks'], [gbSpring(), 'March 1']];
+  showModal((g.id ? 'Change: ' : "Couldn't do it: ") + escHtml((c && (c.Name || c.name)) || ''), `
+    ${g.work && g.work.length > (routed ? 1 : 0) ? `<div class="section-label" style="margin-top:0">${routed ? "What couldn't you do?" : "What's left to do?"}</div>
+      ${g.work.map((w, k) => `<label class="flex-row gap-10" style="padding:6px 0;font-size:13px;cursor:pointer"><input type="checkbox" ${w.on ? 'checked' : ''} onchange="gb.work[${k}].on=this.checked" style="width:18px;height:18px;accent-color:var(--accent);flex-shrink:0">${escHtml(w.label)}</label>`).join('')}`
+      : g.label ? `<div style="font-size:13px;color:var(--text-dim);margin-bottom:8px">${escHtml(g.label)}</div>` : routed && g.work.length ? `<div style="font-size:13px;color:var(--text-dim);margin-bottom:8px">${escHtml(g.work[0].label)}</div>` : ''}
+    ${routed && g.work.length ? '' : `<div class="input-group"><label>${g.work && g.work.length || g.label ? 'Anything else' : "What's left to do?"}</label><input value="${escHtml(g.what)}" oninput="gb.what=this.value" placeholder="For example: lime and a soil test" autocomplete="off"></div>
+      <div class="input-group"><label>Day you tried</label><input type="date" max="${t}" value="${escHtml(g.d)}" onchange="gb.d=this.value||'${t}'"></div>`}
+    <div class="section-label">What happened?</div>
+    <div class="flex-row gap-6" style="flex-wrap:wrap">${GB_WHY.map(w => `<button class="btn ${g.why === w[0] ? 'primary' : 'secondary'} sm" onclick="gbSet('why','${w[0]}')">${escHtml(w[1])}</button>`).join('')}</div>
+    <div class="input-group" style="margin-top:10px"><label>${g.why === 'other' ? 'Say what happened' : 'Note for next time (optional)'}</label><input value="${escHtml(g.note)}" oninput="gb.note=this.value" placeholder="${g.why === 'gate' ? 'Side gate, call first' : ''}" autocomplete="off"></div>
+    <div class="section-label">Try again</div>
+    <div class="flex-row gap-6" style="flex-wrap:wrap;margin-bottom:8px">${days.filter((x, k) => k || routed).map(([d, l]) => `<button class="btn ${g.next === d ? 'primary' : 'secondary'} sm" onclick="gbSet('next','${d}')">${escHtml(l)}</button>`).join('')}</div>
+    <div class="input-group"><label>Or pick a day</label><input type="date" min="${t}" value="${escHtml(g.next)}" onchange="gbSet('next',this.value||gb.next)"></div>
+    <div class="flex-row gap-6" style="flex-wrap:wrap">
+      ${routed ? `<button class="btn primary" onclick="gbSave(true)">Put it on ${g.next === t ? 'the end of today' : escHtml(dayShort(g.next))}</button><button class="btn secondary" onclick="gbSave(false)">Just remind me</button>` : `<button class="btn primary" onclick="gbSave(false)">Save</button>`}
+      <button class="btn ghost" onclick="closeModal()">Cancel</button></div>
+    ${routed ? '<div style="font-size:11px;color:var(--text-muted);margin-top:8px">Just remind me takes the stop off this route and brings it up on Today that day. Either way it stays on the Go back list until it is done.</div>' : ''}`);
+  const box = document.querySelector('#modal-container .modal'); if (box && top) box.scrollTop = top;   // tapping a choice keeps his place
+}
+function gbSave(plan) {
+  const g = gb, t = schedToday(); if (!g) return;
+  if (!g.why) { alert('Pick what happened.'); return; }
+  if (g.why === 'other' && !g.note.trim()) { alert('Say what happened.'); return; }
+  if (!g.next || g.next < t) { alert('Pick today or a later day.'); return; }
+  const v = { why:g.why, note:g.note.trim(), what:g.what.trim(), next:g.next, d:g.d > t ? t : g.d };
+  if (g.id) { const r = gbBy(g.id); if (!r) return; if (!r.label && !v.what) { alert("Put in what's left to do."); return; } if (v.next !== r.next) delete r.texted; Object.assign(r, v); closeModal(); saveState(); renderCurrentPage(); return; }
+  const take = g.work.filter(w => w.on); if (!take.length && !v.what) { alert(g.rid ? "Tick what couldn't be done." : "Put in what's left to do."); return; }
+  const work = take.map(w => ({ code:w.code, period:w.period, manual:w.manual })), label = take.map(w => w.label).join(' + ');
+  let rt = null, i = g.i;
+  if (g.rid) {
+    rt = STATE.routes.find(x => x.id === g.rid);
+    if (!rt || !rt.stops[i] || String(rt.stops[i].customerId) !== g.sid || rt.stops[i].status === 'completed') { alert('That route just changed. Open the stop again.'); closeModal(); renderCurrentPage(); return; }
+    if (take.length && take.length < g.work.length) i = gbSplit(rt, i, g.work);
+  }
+  // the same work, still open from an earlier try: this is another try, not a second job
+  const nm = (custById(g.cid) || {}).Name || '', key = w => w.map(x => x.code + '|' + (x.period || '')).sort().join();
+  let r = work.length && !v.what && gbAll().find(x => gbOpen(x) && !x.what && String(x.cid) === g.cid && key(x.work || []) === key(work));
+  if (r) { (r.tries = r.tries || []).push({ d:r.d, why:r.why, note:r.note }); delete r.texted; Object.assign(r, v); }
+  else { r = Object.assign({ id:uid(), kind:'back', customerId:'_back', programName:'Go back', year:null, rounds:[], cid:g.cid, name:nm, work, label, status:'open' }, v); STATE.customerPrograms.push(r); }
+  if (work.some(w => loggableCode(w.code) && logDoneSince(nm, w.code, r.d) === r.d)) r.had = true; else delete r.had;   // part of it was logged that same day
+  const id = r.id;
+  if (rt) {
+    if (plan && g.next === rt.date) { const [s] = rt.stops.splice(i, 1); s.eta = ''; s.driveMin = null; rt.stops.push(s); saveState(); }
+    else if (plan) routeMoveStopTo(rt.id, i, null, g.next);
+    else { rt.stops.splice(i, 1); if (rt.planned && !rt.stops.length) { STATE.routes = STATE.routes.filter(x => x.id !== rt.id); detailRouteId = null; } saveState(); }
+  } else saveState();
+  closeModal(); renderCurrentPage(); gbAsk(id);
+}
+// only part of a stop couldn't be done: that part becomes its own stop right after it
+function gbSplit(rt, i, work) {
+  const s = rt.stops[i], part = on => work.filter(w => w.on === on), its = a => a.map(w => ({ code:w.code, period:w.period, manual:w.manual }));
+  const put = (st, a) => Object.assign(st, { items:its(a), code:a[0].code, period:a[0].period, roundName:a.map(w => w.label).join(' + ') });
+  rt.stops.splice(i + 1, 0, put(Object.assign({}, s, { eta:'', driveMin:null }), part(true)));
+  put(s, part(false));
+  return i + 1;
+}
+function gbAsk(id) {
+  const r = gbBy(id), c = r && custById(r.cid); if (!c || (!smsPhones(c).length && !smsEmails(c).length)) return;
+  showModal('Saved', `<div style="font-size:14px;margin-bottom:12px">${escHtml(gbName(r))} is on the Go back list for ${escHtml(dayShort(r.next))}. Text them about it?</div>
+    <div class="flex-row gap-6"><button class="btn primary" onclick="gbText('${id}')">💬 Write the text</button><button class="btn secondary" onclick="closeModal()">Not now</button></div>`);
+}
+function gbText(id) { const r = gbBy(id); if (!r) return; vt = { cid:String(r.cid), kind:gbWhy(r)[3] ? 'back' : 'backwx', min:20, rid:null, i:null, gb:id }; vtShow(); }
+function gbClose(id, status) { const r = gbBy(id); if (!r) return; r.status = status; r.closed = schedToday(); r.via = 'hand'; saveState(); renderCurrentPage(); }
+function gbReopen(id) { const r = gbBy(id); if (!r) return; r.status = 'open'; delete r.closed; delete r.via; if ((r.next || '') < schedToday()) r.next = schedToday(); if (gbDoneDay(r)) r.d = schedToday(), r.had = true; saveState(); renderCurrentPage(); }
+function gbDelete(id) { const r = gbBy(id); if (!r || !confirm('Delete this from the list? This cannot be undone.')) return; STATE.customerPrograms = STATE.customerPrograms.filter(p => p !== r); saveState(); renderCurrentPage(); }
+
+function gbCard(r, brief) {
+  const c = custById(r.cid), t = schedToday(), on = gbOpen(r) && gbRoute(r), late = gbOpen(r) && !on && (r.next || '') <= t, g = daysBetween(t, r.next || t);
+  const state = !gbOpen(r) ? (r.status === 'done' ? 'Done ' : 'Dropped ') + fmtDate(r.closed) : on ? 'On ' + (on === t ? "today's" : 'the ' + fmtDate(on)) + ' route' : g < 0 ? -g + (g === -1 ? ' day late' : ' days late') : g === 0 ? 'Today' : (String(r.next).slice(0, 4) === t.slice(0, 4) ? fmtDate(r.next) : fmtDateFull(r.next));
+  const btn = (k, l, f, title) => `<button class="btn ${k} sm" onclick="${f}('${r.id}')"${title ? ` title="${title}"` : ''}>${l}</button>`;
+  return `<div class="card" style="padding:12px;margin-bottom:8px;border-left:3px solid ${late ? 'var(--warn)' : gbOpen(r) ? 'var(--accent)' : 'var(--border)'}">
+    <div class="flex-between" style="gap:8px;align-items:flex-start"><div style="min-width:0">
+      <div style="font-weight:700;font-size:15px;cursor:pointer;text-decoration:underline;text-decoration-color:var(--border)" onclick="navigateTo('customers');detailCustomerId='${escHtml(r.cid)}';renderCurrentPage()">${escHtml(gbName(r))}</div>
+      <div style="font-size:13px;color:var(--text-dim)">${escHtml([gbWork(r), c && c.City].filter(Boolean).join(' · '))}</div></div>
+      <span class="badge" style="flex-shrink:0;background:${late ? 'var(--warn-bg)' : 'var(--bg-input)'};color:${late ? 'var(--warn)' : 'var(--text-dim)'}">${escHtml(state)}</span></div>
+    <div style="font-size:13px;margin-top:4px">${escHtml(fmtDate(r.d) + ': ' + gbReason(r))}</div>
+    ${brief ? '' : (r.tries || []).slice().reverse().map(x => `<div style="font-size:12px;color:var(--text-muted)">${escHtml(fmtDate(x.d) + ': ' + gbReason(x))}</div>`).join('')}
+    ${!brief && r.texted ? `<div style="font-size:11px;color:var(--text-muted);margin-top:2px">Texted ${fmtDate(r.texted)}</div>` : ''}
+    <div class="flex-row gap-6" style="flex-wrap:wrap;margin-top:8px">${gbOpen(r) ? `
+      ${on ? '' : `<button class="btn primary sm" onclick="showScheduleWork('${escHtml(r.cid)}')">📅 Put on a route</button>`}
+      ${c && (smsPhones(c).length || smsEmails(c).length) ? btn('secondary', (r.texted ? '✓ ' : '') + '💬 Text', 'gbText') : ''}${c ? callStopBtn({ customerId:r.cid, customerName:gbName(r) }) : ''}
+      ${brief ? '' : (r.work || []).filter(w => loggableCode(w.code)).map(w => lppLogBtn(gbName(r), w.code, r.work.length > 1 ? 'Log ' + codeShort(w.code).toLowerCase() : 'Log')).join('')}
+      <button class="btn success sm" onclick="gbClose('${r.id}','done')">✓ Done</button>${btn('ghost', 'Change', 'gbEdit', 'Change the reason, note or day')}
+      ${brief ? '' : `<button class="btn ghost sm" onclick="gbClose('${r.id}','dropped')">Not doing it</button>`}`
+    : btn('ghost', 'Reopen', 'gbReopen') + btn('ghost', 'Delete', 'gbDelete')}</div></div>`;
+}
+function gbTodayHtml() {
+  const d = gbDue(); if (!d.length) return '';
+  return `<div class="section-label" style="color:var(--warn)">↩ Go back to (${d.length})</div>${d.slice(0, 5).map(r => gbCard(r, true)).join('')}${d.length > 5 ? `<button class="btn secondary sm" onclick="navigateTo('goback')">See all ${d.length}</button>` : ''}`;
+}
+let gbTab = 'open';
+function renderGoBack() {
+  const el = document.getElementById('page-goback'); if (!el) return;
+  const A = gbAll(), open = A.filter(gbOpen), shut = A.filter(r => !gbOpen(r));
+  const list = gbTab === 'open' ? open.sort((a, b) => (a.next || '').localeCompare(b.next || '')) : shut.sort((a, b) => (b.closed || '').localeCompare(a.closed || ''));
+  const m = {}; A.filter(r => r.d.slice(0, 4) === schedToday().slice(0, 4)).forEach(r => { [r].concat(r.tries || []).forEach(x => { const w = gbWhy(x)[1]; m[w] = (m[w] || 0) + 1; }); });
+  el.innerHTML = `<h1 style="margin:0 0 6px">Go back</h1>
+    <p style="font-size:13px;color:var(--text-dim);margin-bottom:12px">Jobs you couldn't do when you got there. They stay here until they're done. Tap Couldn't do it on a route stop, or ↩ Go back on a customer's page.</p>
+    <div class="filter-pills">${[['open', 'Still to do', open.length], ['shut', 'Finished', shut.length]].map(([k, l, n]) => `<button class="${gbTab === k ? 'active' : ''}" onclick="gbTab='${k}';renderGoBack()">${l} <span style="opacity:.7;font-size:9px">${n}</span></button>`).join('')}</div>
+    ${list.map(r => gbCard(r)).join('') || `<div class="card"><p style="color:var(--text-dim);margin:0">${gbTab === 'open' ? 'Nothing to go back to.' : 'Nothing finished yet.'}</p></div>`}
+    ${Object.keys(m).length ? `<div class="section-label">Why, this year</div><div class="card" style="padding:4px 12px">${Object.entries(m).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<div class="flex-between" style="font-size:13px;padding:4px 0"><span>${escHtml(k)}</span><span style="color:var(--text-dim)">${n}</span></div>`).join('')}</div>` : ''}`;
+}
+// on the customer's page: what is still owed
+function gbCustHtml(cid) { const L = gbAll().filter(r => gbOpen(r) && String(r.cid) === String(cid)); return L.length ? `<div class="section-label" style="color:var(--warn)">↩ Still to do</div>${L.map(r => gbCard(r)).join('')}` : ''; }
 
 // ══════════ NEW CALLERS ══════════
 // People who called, texted or filled in the form and aren't customers yet. One record each (kind 'lead' in
@@ -7417,7 +7624,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-29-b';
+var APP_BUILD = '2026-12-30-a';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
