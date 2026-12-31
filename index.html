@@ -943,7 +943,36 @@ function closeMoreMenu() {
   if (menu) menu.classList.remove('show');
 }
 
+// ── keep the cursor in the box ──
+// Many pages redraw themselves on every letter, which swaps the box you are typing in for a new one. These put
+// the cursor back in the new box at the same spot. Covers every box on every page, now and later.
+function typeMark(e) {
+  if (!e || !e.matches || !e.matches('input[oninput],textarea[oninput]')) return null;
+  const sig = e.getAttribute('oninput'), m = { e, sig, n:[...document.querySelectorAll(e.tagName)].filter(x => x.getAttribute('oninput') === sig).indexOf(e), a:null, b:null };
+  try { m.a = e.selectionStart; m.b = e.selectionEnd; } catch (x) {}
+  return m;
+}
+function typeBack(m) {
+  if (!m || m.e.isConnected) return;
+  const all = [...document.querySelectorAll(m.e.tagName)].filter(x => x.getAttribute('oninput') === m.sig), t = all[m.n] || all[0];
+  if (!t) return;
+  t.focus({ preventScroll:true });
+  if (m.a != null) try { t.setSelectionRange(m.a, m.b); } catch (x) {}
+}
+let typeAt = null;
+document.addEventListener('input', ev => { typeAt = typeMark(ev.target); }, true);
+document.addEventListener('input', () => { const m = typeAt; typeAt = null; typeBack(m); });
+// a redraw that comes in by itself (weather, sync, the log loading) while you are typing
+// (window.event is only set during a tap or a key, and a tap on a button should not bring the keyboard back)
+function keepTyping(draw) { const m = window.event ? null : typeMark(document.activeElement); draw(); typeBack(m); }
+// search that does not care about spaces, dashes or capitals: "gulf stream" finds Gulfstream
+function findHit(q, ...parts) {
+  const lo = String(q || '').trim().toLowerCase(), sq = lo.replace(/[^a-z0-9]/g, '');
+  return !lo || parts.some(p => { const t = String(p == null ? '' : p).toLowerCase(); return t.includes(lo) || (sq.length > 2 && t.replace(/[^a-z0-9]/g, '').includes(sq)); });
+}
+
 function navigateTo(page) {
+  if (document.activeElement && document.activeElement.closest && document.activeElement.closest('.page')) document.activeElement.blur();
   currentPage = page;
   searchTerm = '';
   filterService = 'all';
@@ -955,7 +984,8 @@ function navigateTo(page) {
   renderCurrentPage();
 }
 
-function renderCurrentPage() {
+function renderCurrentPage() { keepTyping(drawCurrentPage); }
+function drawCurrentPage() {
   // Hide all pages
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   const el = document.getElementById('page-' + currentPage);
@@ -1164,8 +1194,8 @@ function renderWorkboard() {
   const countOf = t => t.key === 'today' ? todayRoutes.reduce((n, rt) => n + (rt.stops || []).filter(st => st.status !== 'completed').length, 0)
     : t.key === 'ponds' ? ponds.length
     : tabItems(t).filter(act).length + (t.key === 'late' ? ponds.filter(a => a.status === 'overdue').length : 0);
-  const q = (searchTerm || '').toLowerCase();
-  const match = i => !q || (i.name + ' ' + (i.city || '') + ' ' + (i.label || '') + ' ' + codeShort(i.code)).toLowerCase().includes(q);
+  const q = searchTerm || '';
+  const match = i => findHit(q, i.name + ' ' + (i.city || '') + ' ' + (i.label || '') + ' ' + codeShort(i.code));
   const row = i => {
     const r = onRoute[i.cid + '|' + i.code];
     const color = i.status === 'late' ? 'var(--overdue)' : i.status === 'due' ? 'var(--accent)' : 'var(--border)';
@@ -1237,7 +1267,7 @@ function renderWorkboard() {
     <div class="filter-pills" style="flex-wrap:wrap">
       ${WB_TABS.map(t => { const n = countOf(t); return `<button class="${wbTab === t.key ? 'active' : ''}" onclick="wbSetTab('${t.key}')">${t.icon} ${t.label}${n ? ` <span style="opacity:.75;font-size:10px">${n}</span>` : ''}</button>`; }).join('')}
     </div>
-    <div class="search-bar"><input id="wb-search" placeholder="Search customer, town or service…" value="${escHtml(searchTerm)}" oninput="searchTerm=this.value;renderWorkboard();wbRefocus()"></div>
+    <div class="search-bar"><input autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" id="wb-search" placeholder="Search customer, town or service…" value="${escHtml(searchTerm)}" oninput="searchTerm=this.value;renderWorkboard();wbRefocus()"></div>
     ${body}`;
 }
 // typing in the search re-draws the page; put the cursor back in the box
@@ -1303,14 +1333,7 @@ function renderCustomers() {
   const nInactive = STATE.customers.filter(c => isInactive(custIdStr(c))).length;
   let custs = STATE.customers.filter(c => showInactive || !isInactive(custIdStr(c)));
   if (searchTerm) {
-    const s = searchTerm.toLowerCase();
-    custs = custs.filter(c => {
-      const name = (c.Name || c.name || '').toLowerCase();
-      const addr = (c.Address || c.address || '').toLowerCase();
-      const phone = (c.Phone || c.phone || '').toLowerCase();
-      const cid = (c.ID || c.customerId || '').toString().toLowerCase();
-      return name.includes(s) || addr.includes(s) || phone.includes(s) || cid.includes(s);
-    });
+    custs = custs.filter(c => findHit(searchTerm, c.Name || c.name, c.Address || c.address, c.Phone || c.phone, c.ID || c.customerId));
   }
   custs.sort((a,b) => (a.Name||a.name||'').localeCompare(b.Name||b.name||''));
 
@@ -1323,7 +1346,7 @@ function renderCustomers() {
         <button class="btn primary" onclick="showCustomerForm()">+ Add</button>
       </div>
     </div>
-    <div class="search-bar"><input placeholder="Search name, address, phone, ID..." value="${escHtml(searchTerm)}" oninput="searchTerm=this.value;renderCustomers()"></div>
+    <div class="search-bar"><input autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="Search name, address, phone, ID..." value="${escHtml(searchTerm)}" oninput="searchTerm=this.value;renderCustomers()"></div>
     ${nInactive ? `<div style="margin:-6px 0 10px"><button class="btn ghost sm" onclick="showInactive=!showInactive;renderCustomers()">${showInactive ? 'Hide' : 'Show'} inactive (${nInactive})</button></div>` : ''}
     ${custs.map(c => {
       const name = c.Name || c.name || '?';
@@ -1600,10 +1623,15 @@ function renderProducts() {
     }
   });
 
+  // Library products that go in a tank but are not part of any service (Gulfstream)
+  MIX_RATES.filter(d => d.prod && !allItems.find(x => findHit(d.n.split(' ')[0], x.name))).forEach(d => allItems.push({
+    id:'lib-' + d.n, name:d.n, activeIngredient:d.ai, epaReg:'', targetPest:'', category:MIX_TYNAME[d.ty] || '', source:'lib', label:d.label, notes:d.notes,
+    rates:['s', 'z', 'b', 'g'].filter(k => d[k]).map(k => [k === 's' ? 'Label rate ' + (d.sl || '') : MIX_RIGLABEL[k], d[k]]),
+  }));
+
   // Filter by search
   if (searchTerm) {
-    const s = searchTerm.toLowerCase();
-    allItems = allItems.filter(p => (p.name||'').toLowerCase().includes(s) || (p.activeIngredient||'').toLowerCase().includes(s) || (p.targetPest||'').toLowerCase().includes(s) || (p.category||'').toLowerCase().includes(s));
+    allItems = allItems.filter(p => findHit(searchTerm, p.name, p.activeIngredient, p.targetPest, p.category, p.epaReg));
   }
 
   // Sort by name
@@ -1614,7 +1642,7 @@ function renderProducts() {
       <h1 style="margin:0">Products & Chemicals <span style="font-size:15px;color:var(--text-dim);font-weight:500">(${allItems.length})</span></h1>
       <button class="btn primary" onclick="showProductForm()">+ Add Product</button>
     </div>
-    <div class="search-bar"><input placeholder="Search products, ingredients, pests..." value="${escHtml(searchTerm)}" oninput="searchTerm=this.value;renderProducts()"></div>
+    <div class="search-bar"><input autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="Search products, ingredients, pests..." value="${escHtml(searchTerm)}" oninput="searchTerm=this.value;renderProducts()"></div>
     ${allItems.map(p => `
       <div class="card" style="margin-bottom:8px">
         <div class="flex-row gap-10">
@@ -1632,6 +1660,8 @@ function renderProducts() {
           ${p.source === 'fp' ? `<button class="btn ghost sm" onclick="showProductForm('${p.id}')">Edit</button><button class="btn danger sm" onclick="deleteProduct('${p.id}')">Del</button>` : ''}
         </div>
         ${p.method ? `<div style="font-size:11px;color:var(--text-muted);margin-top:6px;padding-top:6px;border-top:1px solid var(--border)">${escHtml(p.method)}</div>` : ''}
+        ${p.rates ? `<div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--border);font-size:13px;line-height:1.5">${p.rates.map(r => `<div><strong>${escHtml(r[0])}:</strong> ${escHtml(r[1])}</div>`).join('')}<div style="font-size:12px;color:var(--warn);margin-top:6px">${escHtml(p.notes)}</div></div>` : ''}
+        ${p.label ? `<div style="margin-top:8px"><a class="btn secondary sm" href="${escHtml(p.label)}" target="_blank" rel="noopener">📄 Open the label</a></div>` : ''}
       </div>
     `).join('')}
     ${allItems.length === 0 ? '<div class="card"><p style="color:var(--text-dim)">No products found. Your LPP Services data may still be loading.</p></div>' : ''}
@@ -1705,7 +1735,7 @@ const MIX_RATES = [
  {ty:'fert',n:'SV 15-0-3 Protego',ai:'Imidacloprid + Lambda-Cyhalothrin',epa:'228-610-41124',t:'White grubs',g:'4 lbs / 1000',notes:'READ THE BAG FOR HOME LAWNS: EPA approved a new label in Feb 2026 that takes residential lawns off this product. Older bags allow them. Follow the label on the bag you have. Max 4.6 lb per 1,000 a year. Water in within 24 hrs, no mowing until watered in. The weed spray label says no irrigation for 24 hrs, so if both go down, water right at the 24-hour mark.',warn:1},
  // Adjuvants / Lime / Pond
  {ty:'adj',n:'MSO Mineral Seed Oil',ai:'Methylated Seed Oil 85%+',epa:'—',t:'Herbicide penetration',b:'~1 oz / 4 gal (0.25% v/v)',notes:'Required with Pylex, Tenacity, Triclopyr. Do not use alone.'},
- {ty:'adj',n:'Sticker Gulfstream',ai:'Silicone spreader-sticker',epa:'—',t:'Improves spray coverage',s:'4–16 oz / 100 gal tank',sl:'tank add',notes:'Add to tank with herbicide or fungicide for better adhesion.'},
+ {ty:'adj',n:'Gulfstream Surfactant (Winfield)',ai:'Spreader-activator with buffers 95.5% (nonylphenol polyethylene glycol ether, fatty acids, organic phosphatic acids)',epa:'none (adjuvant, not a pesticide)',t:'Spreads and soaks in sprays, lowers pH',z:'Weeds 2.9–11.5 fl oz / 18 gal tank · Insects or disease 1.5–5.7 fl oz',b:'0.64–2.5 fl oz / 4 gal for weeds · Insects or disease 0.32–1.25 fl oz',s:'Weeds 1–4 pints · Insects, mites or disease ½–2 pints · Foliar feed 2–8 oz',sl:'per 100 gal',notes:'Your 3 oz per 18 gal tank is the low end for weed sprays. Use the high end for hard water or waxy leaves. NOT FOR AQUATIC USE. It lowers the pH: with SedgeHammer and other sulfonylureas do not let the mix drop below 6.5. If the herbicide label calls for more surfactant, add one without buffers. Shake it, and keep it from freezing.',warn:1,prod:1,label:'https://bullseyepest.net/bepc-assets/pdf/treatments/label-gulfstream.pdf'},
  {ty:'adj',n:'Maskit Bubblegum',ai:'Polymeric drift-control agent',epa:'—',t:'Drift reduction',s:'8–16 oz / 100 gal tank',sl:'tank add',notes:'Reduces fine droplet formation during spray.'},
  {ty:'adj',n:'Solu-Cal Lime (granular)',ai:'Calcitic lime with humic acid',epa:'—',t:'pH correction',g:'5 lbs / 1000',notes:'Granular, not a liquid. A 50 lb bag covers 10,000 sq ft. Corrective: about 12.5 lbs per 1,000. Record bags used.'},
  {ty:'adj',n:'Pond Worx Pond Bacteria',ai:'Beneficial bacteria',epa:'—',t:'Reduces organic matter (ponds)',s:'1 gal / acre',sl:'dump & pour',notes:'Safe for fish & wildlife. Repeat monthly.'},
@@ -1846,8 +1876,7 @@ function renderMixRates() {
   const hasRig = (d) => rig === 'all' ? true : rig === 'zb' ? !!(d.z || d.b) : !!d[rig];
   let items = MIX_RATES.filter(hasRig);
   if (searchTerm) {
-    const s = searchTerm.toLowerCase();
-    items = items.filter(d => (d.n+' '+d.ai+' '+d.t+' '+d.notes+' '+d.epa).toLowerCase().includes(s));
+    items = items.filter(d => findHit(searchTerm, d.n, d.ai, d.t, d.notes, d.epa));
   }
   const tyOrder = ['herb','fung','insect','fert','adj'];
   items.sort((a,b) => tyOrder.indexOf(a.ty) - tyOrder.indexOf(b.ty));
@@ -1884,6 +1913,7 @@ function renderMixRates() {
           <span class="badge" style="background:var(--bg-input);color:var(--text-muted)">EPA ${escHtml(d.epa)}</span>
         </div>
         <div style="font-size:11px;margin-top:7px;color:${d.warn ? '#fbbf24' : 'var(--text-muted)'}">${d.warn ? '⚠️ ' : ''}${escHtml(d.notes)}</div>
+        ${d.label ? `<div style="margin-top:8px"><a class="btn secondary sm" href="${escHtml(d.label)}" target="_blank" rel="noopener">📄 Open the label</a></div>` : ''}
       </div>`;
   });
 
@@ -1894,7 +1924,7 @@ function renderMixRates() {
     <div class="filter-pills">
       ${MIX_RIGS.map(r => `<button class="${mixRig===r.key?'active':''}" onclick="setMixRig('${r.key}')">${r.label}</button>`).join('')}
     </div>
-    <div class="search-bar"><input placeholder="Search product, pest, or ingredient..." value="${escHtml(searchTerm)}" oninput="searchTerm=this.value;renderMixRates()"></div>
+    <div class="search-bar"><input autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="Search product, pest, or ingredient..." value="${escHtml(searchTerm)}" oninput="searchTerm=this.value;renderMixRates()"></div>
     <p style="font-size:11px;color:var(--text-muted);margin:0 0 10px">${escHtml(rigNote)}</p>
     ${items.length ? body : '<div class="card"><p style="color:var(--text-dim)">No matches on this rig. Try the “All” tab or a different word.</p></div>'}
   `;
@@ -3110,14 +3140,14 @@ function renderEquipment() {
   // With a search term, this page becomes a parts counter: every matching
   // part across every machine, with the machine it belongs to.
   if (s) {
-    const hits = EQ_PART_INDEX.filter(r => r.hay.includes(s));
+    const hits = EQ_PART_INDEX.filter(r => r.hay.includes(s) || findHit(s, r.part.pn, r.part.x, r.part.oem));
     const byMachine = {};
     hits.forEach(r => { (byMachine[r.machine.id] = byMachine[r.machine.id] || { m:r.machine, rows:[] }).rows.push(r); });
 
     el.innerHTML = `
       <h1 style="margin:0 0 4px">Equipment</h1>
       <p style="font-size:12px;color:var(--text-dim);margin:0 0 12px">Searching ${EQ_PART_INDEX.length} parts across all ${EQUIPMENT.length} machines.</p>
-      <div class="search-bar"><input id="eq-search" placeholder="Part number, belt, filter, bearing..." value="${escHtml(equipSearch)}" oninput="equipSearch=this.value;renderEquipment()"></div>
+      <div class="search-bar"><input autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" id="eq-search" placeholder="Part number, belt, filter, bearing..." value="${escHtml(equipSearch)}" oninput="equipSearch=this.value;renderEquipment()"></div>
       <p style="font-size:11px;color:var(--text-muted);margin:0 0 10px">${hits.length} match${hits.length === 1 ? '' : 'es'}</p>
       ${Object.values(byMachine).map(b => `
         <div class="section-label" style="color:var(--accent)">
@@ -3138,7 +3168,7 @@ function renderEquipment() {
   el.innerHTML = `
     <h1 style="margin:0 0 4px">Equipment</h1>
     <p style="font-size:12px;color:var(--text-dim);margin:0 0 12px">Serials, part numbers and the year-split gotchas — search before you call a parts counter.</p>
-    <div class="search-bar"><input placeholder="Part number, belt, filter, bearing..." value="" oninput="equipSearch=this.value;renderEquipment()"></div>
+    <div class="search-bar"><input autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="Part number, belt, filter, bearing..." value="" oninput="equipSearch=this.value;renderEquipment()"></div>
     ${EQUIPMENT.map(m => `
       <div class="card eq-card" onclick="equipDetailId='${m.id}';renderEquipment()">
         <div class="flex-row gap-10" style="align-items:flex-start">
@@ -3728,7 +3758,7 @@ function routeAddRender(routeId) {
   const list = buildSchedule().items.filter(i => !have.has(i.cid + '|' + i.code) && (!q || (i.name + ' ' + (i.city || '') + ' ' + (i.label || '')).toLowerCase().includes(q)))
     .sort((a, b) => order[a.status] - order[b.status] || (a.city || '').localeCompare(b.city || '') || a.name.localeCompare(b.name)).slice(0, 40);
   box.innerHTML = `
-    <div class="search-bar" style="margin-bottom:8px"><input id="ras-q" placeholder="Search customer, town or service…" value="${escHtml(routeAddQuery)}" oninput="routeAddQuery=this.value;routeAddRender('${routeId}');const e=document.getElementById('ras-q');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}"></div>
+    <div class="search-bar" style="margin-bottom:8px"><input autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" id="ras-q" placeholder="Search customer, town or service…" value="${escHtml(routeAddQuery)}" oninput="routeAddQuery=this.value;routeAddRender('${routeId}');const e=document.getElementById('ras-q');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}"></div>
     ${list.length ? list.map(i => `<div class="card clickable" style="padding:8px 10px" onclick="routeAddItem('${routeId}','${i.cid}','${i.code}','${i.period}')">
       <div class="flex-row gap-6" style="flex-wrap:wrap"><strong style="font-size:13px">${escHtml(i.name)}</strong>${schedBadge(i.status)}</div>
       <div style="font-size:12px;color:var(--text-dim)">${escHtml(i.city || '')}${i.city ? ' · ' : ''}${escHtml(i.label || codeShort(i.code))}</div></div>`).join('') : '<p style="color:var(--text-dim)">Nothing matches.</p>'}`;
@@ -4901,7 +4931,7 @@ function renderSchedule() {
   const cities = [...new Set(list.map(i => i.city || '—'))].sort();
   if (f.city !== 'all' && !cities.includes(f.city)) f.city = 'all';
   if (f.city !== 'all') list = list.filter(i => (i.city || '—') === f.city);
-  if (schedSearch) { const s = schedSearch.toLowerCase(); list = list.filter(i => i.name.toLowerCase().includes(s) || i.addr.toLowerCase().includes(s)); }
+  if (schedSearch) list = list.filter(i => findHit(schedSearch, i.name, i.addr));
 
   const groups = {};
   list.forEach(i => { (groups[i.city || '—'] = groups[i.city || '—'] || []).push(i); });
@@ -4954,7 +4984,7 @@ function renderSchedule() {
       ${codes.sort().map(c => `<button class="${f.code === c ? 'active' : ''}" onclick="schedFilter.code='${c}';renderSchedule()">${codeShort(c)}</button>`).join('')}
     </div>
     <div class="flex-row gap-10 mb-8" style="flex-wrap:wrap">
-      <div class="search-bar" style="flex:1;min-width:150px;margin:0"><input placeholder="Search name or address…" value="${escHtml(schedSearch)}" oninput="schedSearch=this.value;renderSchedule()"></div>
+      <div class="search-bar" style="flex:1;min-width:150px;margin:0"><input autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="Search name or address…" value="${escHtml(schedSearch)}" oninput="schedSearch=this.value;renderSchedule()"></div>
       <select onchange="schedFilter.city=this.value;renderSchedule()" style="padding:9px 10px;background:var(--bg-input);color:var(--text);border:1px solid var(--border);border-radius:8px">
         <option value="all">All towns</option>${cities.map(c => `<option ${f.city === c ? 'selected' : ''}>${escHtml(c)}</option>`).join('')}
       </select>
@@ -5360,7 +5390,7 @@ function wxEnsure() {
   const stale = !WX.fetchedAt || Date.now() - new Date(WX.fetchedAt).getTime() > 3 * 3600 * 1000;
   if (stale && !wxLoading && Date.now() - wxTriedAt > 5 * 60 * 1000) {
     wxTriedAt = Date.now();
-    loadWeather().then(() => { if (currentPage === 'schedule') renderSchedule(); else if (currentPage === 'routes' || (currentPage === 'workboard' && wbTab === 'today')) renderCurrentPage(); });
+    loadWeather().then(() => { if (currentPage === 'schedule') keepTyping(renderSchedule); else if (currentPage === 'routes' || (currentPage === 'workboard' && wbTab === 'today')) renderCurrentPage(); });
   }
 }
 
@@ -6286,7 +6316,7 @@ function renderCallers() {
   el.innerHTML = `<div class="flex-between" style="gap:8px;margin-bottom:6px"><h1 style="margin:0">New callers</h1><button class="btn primary" onclick="ldForm()">+ New caller</button></div>
     <p style="font-size:13px;color:var(--text-dim);margin-bottom:12px">People asking about work who aren't customers yet. Anyone due for a call back also shows on Today.</p>
     <div class="filter-pills">${[['open', 'Open'], ['won', 'Booked'], ['lost', 'No']].map(([k, l]) => `<button class="${ldTab === k ? 'active' : ''}" onclick="ldTab='${k}';renderCallers()">${l} <span style="opacity:.7;font-size:9px">${n[k]}</span></button>`).join('')}</div>
-    ${A.length > 5 ? `<div class="search-bar"><input type="search" placeholder="Find a name, number or town" value="${escHtml(ldFind)}" oninput="ldFind=this.value;ldList()"></div>` : ''}
+    ${A.length > 5 ? `<div class="search-bar"><input autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" type="search" placeholder="Find a name, number or town" value="${escHtml(ldFind)}" oninput="ldFind=this.value;ldList()"></div>` : ''}
     <div id="ld-list"></div>${ldStats()}`;
   ldList();
 }
@@ -7624,7 +7654,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-30-a';
+var APP_BUILD = '2026-12-31-a';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
@@ -9035,7 +9065,7 @@ function histLoad(tab, force) {
   if (!force && LOGFULL[tab] && LOGFULL[tab] !== 'loading' && LOGFULL[tab] !== 'error') return;
   LOGFULL[tab] = 'loading';
   lppPost({ action:'getLog', tab }).then(r => { LOGFULL[tab] = r.entries || []; }).catch(() => { LOGFULL[tab] = 'error'; })
-    .then(() => { if (currentPage === 'history') renderHistory(); });
+    .then(() => { if (currentPage === 'history') keepTyping(renderHistory); });
 }
 function histGo(iso) { histDate = iso; renderHistory(); }
 function renderHistory() {
@@ -9105,7 +9135,7 @@ function renderHistory() {
       <button class="btn ghost sm" onclick="histLoad(histTab(histDate),true);refreshTreatLog(true)" title="Read the LPP Log again">🔄</button>
     </div>
     <div class="filter-pills" style="flex-wrap:wrap">${strip.map(d => { const n = days[d] ? days[d].size : 0; const wd = new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday:'short' }); return `<button class="${d === iso ? 'active' : ''}" onclick="histGo('${d}')" style="${n ? '' : 'opacity:.55'}">${wd} ${+d.slice(8)}${n ? ` <span style="font-size:10px;opacity:.75">${n}</span>` : ''}</button>`; }).join('')}</div>
-    <div class="search-bar"><input id="hist-q" placeholder="Find a customer's days…" value="${escHtml(histQuery)}" oninput="histQuery=this.value;renderHistory();const e=document.getElementById('hist-q');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}"></div>
+    <div class="search-bar"><input autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" id="hist-q" placeholder="Find a customer's days…" value="${escHtml(histQuery)}" oninput="histQuery=this.value;renderHistory();const e=document.getElementById('hist-q');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length);}"></div>
     <div style="font-size:15px;font-weight:700;margin:6px 0 8px">${q ? '' : fmtDateFull(iso)}</div>
     ${body}`;
 }
@@ -11010,8 +11040,7 @@ function renderAquaticId() {
   // Filter
   if (guideFilter !== 'all') allEntries = allEntries.filter(e => e.category === guideFilter);
   if (guideSearch) {
-    const s = guideSearch.toLowerCase();
-    allEntries = allEntries.filter(e => e.name.toLowerCase().includes(s) || e.description.toLowerCase().includes(s) || e.category.toLowerCase().includes(s));
+    allEntries = allEntries.filter(e => findHit(guideSearch, e.name, e.description, e.category));
   }
 
   const categories = ['Algae', 'Floating', 'Emergent', 'Submerged', 'Management'];
@@ -11022,7 +11051,7 @@ function renderAquaticId() {
       <h1 style="margin:0">🌿 Aquatic Plant & Algae ID</h1>
       <button class="btn primary sm" onclick="showAddGuideEntry()">+ Add Custom</button>
     </div>
-    <div class="search-bar"><input placeholder="Search species, algae, weeds..." value="${escHtml(guideSearch)}" oninput="guideSearch=this.value;renderAquaticId()"></div>
+    <div class="search-bar"><input autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="Search species, algae, weeds..." value="${escHtml(guideSearch)}" oninput="guideSearch=this.value;renderAquaticId()"></div>
     <div class="filter-pills">
       <button class="${guideFilter==='all'?'active':''}" onclick="guideFilter='all';renderAquaticId()">All</button>
       ${categories.map(c => `<button class="${guideFilter===c?'active':''}" onclick="guideFilter='${c}';renderAquaticId()">${c}</button>`).join('')}
