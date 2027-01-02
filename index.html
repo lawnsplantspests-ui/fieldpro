@@ -1396,6 +1396,7 @@ function renderCustomers() {
       </div>
     </div>
     <div class="search-bar"><input autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="Search name, address, phone, ID..." value="${escHtml(searchTerm)}" oninput="searchTerm=this.value;renderCustomers()"></div>
+    ${searchTerm ? '' : infoLine()}
     ${nInactive ? `<div style="margin:-6px 0 10px"><button class="btn ghost sm" onclick="showInactive=!showInactive;renderCustomers()">${showInactive ? 'Hide' : 'Show'} inactive (${nInactive})</button></div>` : ''}
     ${custs.map(c => {
       const name = c.Name || c.name || '?';
@@ -5924,8 +5925,13 @@ const vtStopBtn = (rid, i, s) => s.status === 'completed'
 // happy ones, and never offer anything for it (Google's rules). Kept on the customer's plan record as
 // review:{state:'asked'|'left'|'skip', date}; 'asked' comes back after a year.
 let revTab = 'ask', revAll = false;
-function reviewOf(cid) { const r = (getPlan(String(cid)) || {}).review; return r && r.state ? r : null; }
-const reviewText = r => r.state === 'asked' ? 'Asked ' + fmtDateFull(r.date) : r.state === 'left' ? 'Already left a review' : "Marked don't ask";
+// Google does not allow reviews from family or from the owner, so Devon's own last name starts on the skip list. He can still tap Ask.
+const OWNER_LAST = /\balleman$/i;
+function reviewOf(cid) {
+  const r = (getPlan(String(cid)) || {}).review; if (r && r.state) return r;
+  const c = custById(cid); return c && OWNER_LAST.test(String(c.Name || c.name || '').trim()) ? { state:'family' } : null;
+}
+const reviewText = r => r.state === 'family' ? 'Same last name as you, so not on the list' : r.state === 'asked' ? 'Asked ' + fmtDateFull(r.date) : r.state === 'left' ? 'Already left a review' : "Marked don't ask";
 function reviewSet(cid, state) { editPlan(String(cid), p => { if (state) p.review = { state, date:schedToday() }; else delete p.review; }); }
 function reviewHourOk() {
   const d = new Date(), h = d.getHours();
@@ -5959,15 +5965,16 @@ function renderReviews() {
         ${r.also.length ? `<div style="font-size:11px;color:var(--text-muted)">Same phone: ${escHtml([...new Set(r.also)].join(', '))}</div>` : ''}
         ${r.rv ? `<div style="font-size:11px;color:var(--accent)">${escHtml(reviewText(r.rv))}</div>` : ''}</div>
       <div class="flex-row gap-6" style="flex-wrap:wrap;justify-content:flex-end">
-        ${revTab === 'asked' || revTab === 'off' ? '' : `<button class="btn primary sm" onclick="vtOpen('${r.cid}','review')">💬 Ask</button>`}
+        ${revTab === 'asked' || (revTab === 'off' && r.rv.state !== 'family') ? '' : `<button class="btn ${revTab === 'off' ? 'ghost' : 'primary'} sm" onclick="vtOpen('${r.cid}','review')">💬 Ask${revTab === 'off' ? ' anyway' : ''}</button>`}
         ${revTab === 'none' ? `<button class="btn ghost sm" onclick="reviewSet('${r.cid}','asked')">Asked</button>` : ''}
         ${revTab === 'off' ? '' : `<button class="btn success sm" onclick="reviewSet('${r.cid}','left')">Left one</button>`}
-        ${revTab === 'asked' || revTab === 'off' ? `<button class="btn ghost sm" onclick="reviewSet('${r.cid}',null)">Undo</button>` : `<button class="btn ghost sm" onclick="reviewSet('${r.cid}','skip')">Don't ask</button>`}
+        ${r.rv && r.rv.state === 'family' ? '' : revTab === 'asked' || revTab === 'off' ? `<button class="btn ghost sm" onclick="reviewSet('${r.cid}',null)">Undo</button>` : `<button class="btn ghost sm" onclick="reviewSet('${r.cid}','skip')">Don't ask</button>`}
       </div></div></div>`;
   el.innerHTML = `<h1>Review asks</h1>
     <p style="font-size:13px;color:var(--text-dim);margin-bottom:12px">Tap <strong>Ask</strong> to open a text with your Google review link. Ask everyone, and never offer anything for a review. Mark family <strong>Don't ask</strong>, since Google doesn't allow their reviews.</p>
     <div class="filter-pills">${tabs.map(([k, l]) => `<button class="${revTab === k ? 'active' : ''}" onclick="revTab='${k}';revAll=false;renderReviews()">${l} <span style="opacity:.7;font-size:9px">${L[k].length}</span></button>`).join('')}</div>
     <div style="font-size:12px;color:var(--text-dim);margin-bottom:8px">${note}</div>
+    ${(d => d.length ? `<div style="font-size:12px;color:var(--accent);margin-bottom:8px">Asked today: ${d.filter(r => r.rv.date === schedToday()).length} · last 7 days: ${d.length}</div>` : '')(L.asked.filter(r => daysBetween(r.rv.date, schedToday()) < 7))}
     ${treatLogError ? `<div class="card" style="color:var(--warn);font-size:13px;margin-bottom:8px">Could not read the LPP Log just now, so this list may be out of date.</div>` : ''}
     ${!TREATLOG.fetchedAt && treatLogLoading ? '<div class="card"><p style="color:var(--text-dim)">⏳ Reading the LPP Log…</p></div>' : ''}
     ${(revAll ? list : list.slice(0, 25)).map(card).join('') || (TREATLOG.fetchedAt ? '<div class="card"><p style="color:var(--text-dim)">Nobody here.</p></div>' : '')}
@@ -7760,7 +7767,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2027-01-02-a';
+var APP_BUILD = '2027-01-02-b';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
@@ -9270,6 +9277,71 @@ function showModal(title, content, wide) {
 
 function closeModal() {
   document.getElementById('modal-container').innerHTML = '';
+  if (infoBack) { infoBack = false; setTimeout(() => { if (infoIssues().length) infoOpen(); }, 0); }   // fixed one from the info check: back to the rest
+}
+
+// ══════════ CUSTOMER INFO CHECK ══════════
+// Mistakes in the customer list that bounce an email or put the wrong address on a pesticide record (the LPP Log takes the
+// address from here). Only looks at active customers with a visit in the last year or so. "It's right" is kept in the
+// settings record with the value it was about, so a later change is looked at again. Nothing is changed by itself. (Jan 2 2027)
+const INFO_MAIL = ['gmail.com', 'yahoo.com', 'hotmail.com', 'aol.com', 'comcast.net', 'verizon.net', 'outlook.com', 'icloud.com', 'msn.com', 'live.com'];
+let infoBack = false, infoList = [];
+function infoOneOff(a, b) {   // the same except for one letter wrong, missing, extra or swapped
+  if (a === b || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0; while (i < a.length && a[i] === b[i]) i++;
+  let j = 0; while (j < a.length - i && j < b.length - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+  const x = a.slice(i, a.length - j), y = b.slice(i, b.length - j);
+  return (x.length <= 1 && y.length <= 1) || (x.length === 2 && y === x[1] + x[0]);
+}
+function infoIssues() {
+  const ok = getPlanCfg().infoOk || {}, out = [], today = schedToday(), last = {}, m = akaMap();
+  Object.values(TREATLOG.tabs || {}).flat().forEach(e => { const k = m[nameKey(e.c)] || nameKey(e.c); if (!last[k] || e.d > last[k]) last[k] = e.d; });
+  const val = (c, k) => String(c[k] == null ? '' : c[k]).trim(), nm = c => String(c.Name || c.name || '').trim();
+  const act = STATE.customers.filter(c => nm(c) && !isInactive(custIdStr(c)) && !/^(bees|aquatics)$/i.test(nm(c)) && last[nameKey(nm(c))] && daysBetween(last[nameKey(nm(c))], today) < 430);
+  const add = (c, kind, about, text) => { const key = custIdStr(c) + '|' + kind + '|' + about; if (!ok[key]) out.push({ cid:custIdStr(c), name:nm(c), key, text }); };
+  const street = c => val(c, 'Address').toLowerCase().replace(/[.,#]/g, ' ').replace(/\b(road|rd|street|st|drive|dr|lane|ln|avenue|ave|court|ct|circle|cir|boulevard|blvd)\b/g, '').replace(/\s+/g, ' ').trim();
+  const zipTown = {}, at = {};
+  STATE.customers.forEach(c => { const z = val(c, 'Zip').slice(0, 5), w = val(c, 'City').toLowerCase(); if (z && w) { zipTown[z] = zipTown[z] || {}; zipTown[z][w] = (zipTown[z][w] || 0) + 1; } });
+  act.forEach(c => { const s = street(c); if (s && /\d/.test(s)) (at[s + '|' + val(c, 'City').toLowerCase()] = at[s + '|' + val(c, 'City').toLowerCase()] || []).push(c); });
+  const seen = {};
+  act.forEach(c => {
+    const a = val(c, 'Address'), z = val(c, 'Zip').slice(0, 5), w = val(c, 'City');
+    const site = (/:\s*(\d+)\s+[a-z]/i.exec(nm(c)) || [])[1];
+    if (!/\d/.test(a)) add(c, 'addr', a, 'No street address. The LPP Log needs one on every entry.');
+    else {
+      if (site && !new RegExp('^' + site + '\\b').test(a)) add(c, 'site', a, `The name says ${site}, but the address on file is ${a}. The LPP Log uses the address on file.`);
+      const g = at[street(c) + '|' + w.toLowerCase()] || [], k = g.map(custIdStr).sort().join(',');
+      const off = g.some(x => { const n = (/:\s*(\d+)\s+[a-z]/i.exec(nm(x)) || [])[1]; return n && !new RegExp('^' + n + '\\b').test(val(x, 'Address')); });   // already listed as a wrong address
+      if (g.length > 1 && !off && !seen[k]) { seen[k] = 1; add(c, 'same', k, `Same address as ${g.filter(x => x !== c).map(nm).join(', ')} (${a}).`); }
+      const miss = [!w && 'town', !z && 'ZIP'].filter(Boolean);
+      if (miss.length) add(c, 'zip', a, `No ${miss.join(' or ')} on file.`);
+      else if (z && w) { const n = zipTown[z] || {}, top = Object.keys(n).sort((x, y) => n[y] - n[x])[0]; if (top && top !== w.toLowerCase() && n[top] >= 5 && n[w.toLowerCase()] === 1) add(c, 'town', w + z, `${w} with ZIP ${z}. Your other ${n[top]} customers in ${z} say ${top.replace(/\b[a-z]/g, x => x.toUpperCase())}.`); }
+    }
+    val(c, 'Email').split(/[,;\s]+/).filter(Boolean).forEach(e => {
+      const d = (e.split('@')[1] || '').toLowerCase(), like = INFO_MAIL.includes(d) ? '' : INFO_MAIL.find(x => infoOneOff(d, x));
+      if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(e)) add(c, 'mail', e, `Email looks wrong: ${e}`);
+      else if (like) add(c, 'mail', e, `Email ends in ${d}. Should it be ${like}?`);
+    });
+    if (val(c, 'Phone') && !smsPhones(c).length) add(c, 'phone', val(c, 'Phone'), `Phone isn't 10 digits: ${val(c, 'Phone')}`);
+    else if (!smsPhones(c).length && !smsEmails(c).length && !nm(c).includes(':')) add(c, 'none', 'none', 'No phone or email on file.');
+  });
+  return out;
+}
+function infoOpen() {
+  infoList = infoIssues();
+  showModal('Customer info', infoList.length ? `
+    <p style="font-size:13px;color:var(--text-dim);margin-bottom:10px">These look off. <strong>Fix</strong> opens the customer. <strong>It's right</strong> takes it off this list.</p>
+    ${infoList.map((x, i) => `<div style="padding:10px 0;border-top:1px solid var(--border)">
+      <div style="font-weight:700;font-size:14px">${escHtml(x.name)}</div><div style="font-size:13px;color:var(--text-dim);margin:2px 0 8px;overflow-wrap:anywhere">${escHtml(x.text)}</div>
+      <div class="flex-row gap-6"><button class="btn primary sm" onclick="infoFix(${i})">Fix</button><button class="btn secondary sm" onclick="infoRight(${i})">It's right</button></div></div>`).join('')}`
+    : '<p style="font-size:14px">Nothing looks off.</p>');
+}
+function infoFix(i) { const x = infoList[i]; if (!x) return; infoBack = true; showCustomerForm(x.cid); }
+function infoRight(i) { const x = infoList[i]; if (!x) return; savePlanCfg({ infoOk:Object.assign({}, getPlanCfg().infoOk, { [x.key]:schedToday() }) }); infoOpen(); renderCurrentPage(); }
+function infoLine() {
+  if (!TREATLOG.fetchedAt) return '';
+  const n = infoIssues().length;
+  return n ? `<div class="card clickable" style="padding:10px 12px;border-left:3px solid var(--warn);font-size:13px" role="button" tabindex="0" onclick="infoOpen()" onkeydown="if(event.key==='Enter')infoOpen()"><strong>Customer info: ${n} to check</strong><div style="font-size:12px;color:var(--text-dim)">An address, email or phone that looks off. Tap to see ${n === 1 ? 'it' : 'them'}.</div></div>` : '';
 }
 
 // Trees and bare ground: the Customers tab columns are TreeShrubCount and SqFt_BareGround (added Dec 2026);
