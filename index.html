@@ -989,6 +989,7 @@ function navigateTo(page) {
 
 function renderCurrentPage() { keepTyping(drawCurrentPage); }
 function drawCurrentPage() {
+  applyAka();
   // Hide all pages
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   const el = document.getElementById('page-' + currentPage);
@@ -1411,6 +1412,7 @@ function renderCustomerDetail(el) {
         <div style="font-size:13px;color:var(--text-dim)">${escHtml([addr, c.City, [c.State, c.Zip].filter(Boolean).join(' ')].filter(Boolean).join(', '))}</div>
         <div style="font-size:13px;color:var(--text-dim)">${escHtml(phone)}${email ? ' · ' + escHtml(email) : ''}</div>
         <div style="font-size:12px;color:var(--text-muted);margin-top:2px">📍 ${locStatus(c)}</div>
+        ${((getPlan(String(cid)) || {}).aka || []).map((a, i) => `<div style="font-size:12px;color:var(--text-muted);margin-top:2px">Also in the log as ${escHtml(a)} <a href="#" style="color:var(--accent)" onclick="akaDrop('${cid}',${i});return false">undo</a></div>`).join('')}
       </div>
       <div class="flex-row gap-6">
         ${isInactive(cid) ? '' : `<button class="btn primary sm" onclick="showScheduleWork('${cid}')">📅 Schedule work</button>`}
@@ -4294,6 +4296,7 @@ function logDoneSince(name, code, since) {
 // counts work from the day it was planned: Devon pulls stops forward (Oct 5 2026 he did 9 stops planned for Oct 7-13).
 function syncRoutesFromLog() {
   let changed = 0;
+  applyAka();
   gbSync();
   STATE.routes.forEach(rt => (rt.stops || []).forEach(stop => {
     if (stop.status === 'completed' || !rt.date) return;
@@ -4331,6 +4334,49 @@ function logDateToIso(s) {
   return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0,10) : '';
 }
 const nameKey = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+// Earlier names, kept on the customer's plan record as aka:[...]. The log finds people by name, so a renamed customer lost
+// their past treatments here. Nothing in the LPP Log is changed. A name another customer has now is never borrowed.
+function akaMap() {
+  const now = {}, m = {};
+  STATE.customers.forEach(c => { now[nameKey(c.Name || c.name)] = 1; });
+  STATE.customerPrograms.forEach(p => {
+    if (p.kind !== 'plan' || !Array.isArray(p.aka) || !p.aka.length) return;
+    const c = custById(p.customerId); if (!c) return;
+    p.aka.forEach(a => { const k = nameKey(a); if (k && !now[k]) m[k] = nameKey(c.Name || c.name); });
+  });
+  return m;
+}
+const personKey = (s, m) => { const k = nameKey(s); return (m || akaMap())[k] || k; };
+function applyAka() {
+  const m = akaMap();
+  Object.values(TREATLOG.tabs || {}).forEach(a => a.forEach(e => { const k = nameKey(e.c); e.k = m[k] || k; }));
+}
+function akaAdd(cid, name) {
+  const p = ensurePlan(String(cid)), k = nameKey(name);
+  if (k && !(p.aka || []).some(a => nameKey(a) === k)) p.aka = (p.aka || []).concat(String(name).trim());
+}
+function akaDrop(cid, i) {
+  const p = getPlan(String(cid)); if (!p || !p.aka || !p.aka[i]) return;
+  if (!confirm('Stop showing treatments logged as "' + p.aka[i] + '" with this customer? The LPP Log is not changed.')) return;
+  p.aka.splice(i, 1); if (!p.aka.length) delete p.aka;
+  saveState(); renderCurrentPage();
+}
+let akaNames = [];
+function akaOpen(i) {
+  const old = akaNames[i]; if (!old) return;
+  const w = nameKey(old).split(' '), first = w[0], last = w[w.length - 1];
+  const list = STATE.customers.filter(c => !isInactive(custIdStr(c))).map(c => ({ id:custIdStr(c), n:String(c.Name || c.name || '') })).filter(c => c.n).sort((a, b) => a.n.localeCompare(b.n));
+  const like = list.filter(c => { const q = nameKey(c.n).split(' '); return q[q.length - 1] === last && q[0] === first; }), pick = like.length === 1 ? like[0].id : '';
+  showModal('Who is ' + escHtml(old) + '?', `
+    <p style="font-size:13px;color:var(--text-dim);margin-bottom:12px">The LPP Log has treatments under this name. Pick the customer it is now, and their past treatments show with them again. The LPP Log is not changed.</p>
+    <div class="input-group"><label for="aka-c">Customer</label><select id="aka-c"><option value="">Pick one</option>${list.map(c => `<option value="${escHtml(c.id)}" ${c.id === pick ? 'selected' : ''}>${escHtml(c.n)}</option>`).join('')}</select></div>
+    <div class="flex-row gap-6" style="justify-content:flex-end"><button class="btn secondary" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="akaSave(${i})">Save</button></div>`);
+}
+function akaSave(i) {
+  const cid = (document.getElementById('aka-c') || {}).value;
+  if (!cid) { alert('Pick the customer first.'); return; }
+  akaAdd(cid, akaNames[i]); saveState(); closeModal(); renderCurrentPage();
+}
 // Job Start / Job End come back from the sheet 5 hours ahead: the same time-cell quirk the LPP Log corrects for its Time column
 const LOG_TIME_SHIFT_H = 5;
 function logClockMin(t) {
@@ -4534,10 +4580,15 @@ function schedFor(c, mine, today) {
   const thisYr = mine.filter(e => yr(e) === Y), lastYr = mine.filter(e => yr(e) === Y - 1);
   const sqOnFile = Number(c.SqFt_Lawn || c.turfSqft || 0), sqLawn = Number(plan.workSqft) || sqOnFile, sqPest = Number(c.SqFt_Pest || c.perimeterLf || 0);
 
-  let track = null, trackSource = 'none';
+  let track = null, trackSource = 'none', trackKept = false;
   if (plan.track === 'none') trackSource = 'set';
   else if (SCHED_TRACKS[plan.track]) { track = plan.track; trackSource = 'set'; }
-  else { const inf = inferTrack(thisYr) || inferTrack(lastYr); if (inf) { track = inf; trackSource = 'history'; } }
+  else {
+    // Full last year stays full: one Rd 2 logged before (or without) Rd 1 used to switch the customer to maintenance, and
+    // their Rd 5 and winterizer dropped off the schedule without a word. The buttons on their card still change it.
+    const now = inferTrack(thisYr), before = inferTrack(lastYr), kept = before === 'full' && now === 'std', inf = kept ? 'full' : now || before;
+    if (inf) { track = inf; trackSource = 'history'; trackKept = kept; }
+  }
   const needsTrack = !track && plan.track !== 'none' && sqLawn > 0;
   const notYet = !!(track && plan.trackFrom && Y < Number(plan.trackFrom));   // e.g. a new customer whose program starts next spring
   let grub, grubSource;
@@ -4708,7 +4759,7 @@ function schedFor(c, mine, today) {
   const order = { due:0, late:1, consider:2, soon:3, later:4 };
   const open = rounds.filter(r => r.status in order).sort((a,b) => order[a.status] - order[b.status] || (a.avail || '').localeCompare(b.avail || ''));
   const thisYrOther = thisYr.filter(e => !svcCode(e.s)).sort((a,b) => a.d.localeCompare(b.d));
-  return { cid, c, track, trackSource, needsTrack, grub, grubSource, seed:plan.seed || null, svcInfo, svcEnd:plan.svcEnd || {}, workSqft:Number(plan.workSqft) || null, sqOnFile, pestOff:!!plan.noPest, pestEnd:plan.pestEnd || null, pestMonths:plan.pestMonths || null, trackFrom:plan.trackFrom || null, myRounds:customRounds(plan), rounds, open, next:open[0] || null, last, blanketDates, other:thisYrOther, sqLawn, sqPest };
+  return { cid, c, track, trackSource, trackKept, needsTrack, grub, grubSource, seed:plan.seed || null, svcInfo, svcEnd:plan.svcEnd || {}, workSqft:Number(plan.workSqft) || null, sqOnFile, pestOff:!!plan.noPest, pestEnd:plan.pestEnd || null, pestMonths:plan.pestMonths || null, trackFrom:plan.trackFrom || null, myRounds:customRounds(plan), rounds, open, next:open[0] || null, last, blanketDates, other:thisYrOther, sqLawn, sqPest };
 }
 
 function buildSchedule() {
@@ -4716,12 +4767,15 @@ function buildSchedule() {
   const byCust = {};
   Object.values(TREATLOG.tabs).forEach(a => a.forEach(e => { (byCust[e.k] = byCust[e.k] || []).push(e); }));
   const seen = {}, dups = [], rows = [];
-  STATE.customers.forEach(c => {
-    const nk = nameKey(c.Name || c.name);
+  applyAka();
+  const off = {}; STATE.customers.forEach(c => { if (isInactive(custIdStr(c))) off[custIdStr(c)] = true; });
+  // active records first, so an inactive copy can't keep a customer off the schedule
+  STATE.customers.filter(c => !off[custIdStr(c)]).concat(STATE.customers.filter(c => off[custIdStr(c)])).forEach(c => {
+    const nk = nameKey(c.Name || c.name), no = off[custIdStr(c)];
     if (!nk) return;
-    if (seen[nk]) { dups.push(c.Name || c.name); return; }   // duplicate record: the first one gets the log
+    if (seen[nk]) { if (!no) dups.push(c.Name || c.name); return; }   // duplicate record: the first one gets the log
     seen[nk] = true;
-    if (isInactive(custIdStr(c))) return;   // inactive: not scheduled
+    if (no) return;   // inactive: not scheduled
     rows.push(schedFor(c, byCust[nk] || [], today));
   });
   const items = [];
@@ -5009,8 +5063,8 @@ function renderSchedule() {
       ${groups[city].map(rowHtml).join('')}`).join('')}
     ${list.length === 0 ? `<div class="card"><p style="color:var(--text-dim)">${treatLogLoading ? 'Reading the LPP Log…' : f.status === 'ready' ? 'Nothing is due right now.' : f.status === 'consider' ? 'No judgement calls open right now.' : 'Nothing opens in the next ' + SOON_DAYS + ' days.'}</p></div>` : ''}
     ${(S.dups.length || S.unmatched.length) ? `<div class="section-label">Data check</div><div class="card" style="font-size:12px;color:var(--text-dim)">
-      ${S.dups.length ? '<div>Duplicate customer record: ' + S.dups.map(escHtml).join(', ') + ' (the log is matched to the first one — delete the extra).</div>' : ''}
-      ${S.unmatched.length ? '<div>Logged under a name that is not a customer: ' + [...new Set(S.unmatched)].map(escHtml).join(', ') + '</div>' : ''}</div>` : ''}
+      ${S.dups.length ? '<div>Duplicate customer record: ' + S.dups.map(escHtml).join(', ') + ' (the log is matched to the first one: open the extra and tap Mark inactive).</div>' : ''}
+      ${S.unmatched.length ? '<div>In the LPP Log under a name that is not a customer. If you changed the name, say who it is now so the past treatments show with them:</div>' + (akaNames = [...new Set(S.unmatched)]).map((n, i) => `<div class="flex-between" style="gap:8px;margin-top:6px"><span style="color:var(--text)">${escHtml(n)}</span><button class="btn secondary sm" onclick="akaOpen(${i})">Who is this?</button></div>`).join('') : ''}</div>` : ''}
   `;
 }
 function schedSelectShown(on) { (window._schedView || []).forEach(i => { schedSel[i.cid + '|' + i.code + '|' + i.period] = on; }); renderSchedule(); }
@@ -5161,7 +5215,7 @@ function schedCustomerCard(cid) {
       ${custUpcomingHtml(cid)}
       ${true ? `<div class="flex-row gap-6" style="flex-wrap:wrap;margin-bottom:6px">
         ${trackBtn('full','Full program')}${trackBtn('std','Maintenance program')}${trackBtn('none','No lawn rounds')}${row.myRounds ? '<span class="badge" style="background:var(--accent-dim);color:var(--accent);align-self:center">Custom</span>' : ''}${row.track ? `<button class="btn ${row.trackFrom && Number(Y) < Number(row.trackFrom) ? 'primary' : 'secondary'} sm" onclick="schedToggleStartNextYear('${cid}')" title="Nothing is scheduled until next year">${row.trackFrom && Number(Y) < Number(row.trackFrom) ? 'Starts ' + row.trackFrom + ' — undo' : 'Starts next year'}</button>` : ''}
-        <span style="font-size:11px;color:var(--text-muted)">${row.trackSource === 'history' ? 'picked from what was logged' : row.trackSource === 'set' ? 'set by you' : ''}</span></div>
+        <span style="font-size:11px;color:var(--text-muted)">${row.trackKept ? 'full program last year, no Rd 1 logged this year: tap Maintenance if they changed' : row.trackSource === 'history' ? 'picked from what was logged' : row.trackSource === 'set' ? 'set by you' : ''}</span></div>
       <div class="flex-row gap-6" style="flex-wrap:wrap;margin-bottom:6px;align-items:center">
         <span style="font-size:12px;color:var(--text-dim)">Rounds:</span>
         ${(() => { const now = schedRoundsNow({ myRounds:row.myRounds, track:row.track ? row.track : (row.trackSource === 'set' ? 'none' : null) }, row.track);
@@ -5598,7 +5652,7 @@ const SMS_SERVICE = {
   TS1:'tree and shrub round 1 horticultural oil', TS2:'tree and shrub round 2 fertilizer', TS3:SMS_TS_MIXED.replace('{n}', '3'), TS4:SMS_TS_MIXED.replace('{n}', '4'),
   TS5:SMS_TS_MIXED.replace('{n}', '5'), TS6:'tree and shrub round 6 fertilizer', TS7:'tree and shrub round 7 horticultural oil',
 };
-const SMS_BUSINESS = /landscap|lawn care|\binc\b|\bllc\b|company|corp|church|school|credit union|authority|association|assoc|village|upmc|federal|\bten\b|bees|classics/i;
+const SMS_BUSINESS = /landscap|lawn care|\binc\b|\bllc\b|company|corp|church|school|credit union|authority|association|assoc|village|upmc|federal|\bten\b|bees|classics|\bhoa\b|house of|equipment|integration|performcare|aquatics/i;
 function smsName(c) {
   const plan = getPlan(custIdStr(c)); if (plan && plan.textName) return plan.textName;
   const n = String(c.Name || c.name || '').split(':')[0].trim();
@@ -7661,7 +7715,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2027-01-01-a';
+var APP_BUILD = '2027-01-01-b';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
@@ -8838,7 +8892,7 @@ function recSet(f, v) { if (f === 'c') { recCust = v.trim(); recAddr = ''; } els
 function recMake() {
   if (!recCust) { alert('Pick a customer first.'); return; }
   if (!recFrom || !recTo || recFrom > recTo) { alert('Check the dates: "From" has to be before "To".'); return; }
-  const key = recKey(), k = nameKey(recCust);
+  const key = recKey(), am = akaMap(), k = personKey(recCust, am);
   recState = { busy:true, err:'', rows:null, key }; renderRecord();
   lppPost({ action:'getLogTabs' }).then(d => {
     const need = (d.tabs || []).filter(t => {
@@ -8852,7 +8906,7 @@ function recMake() {
   }).then(all => {
     if (recState.key !== key) return;
     recState.rows = [].concat(...all).map(e => Object.assign({ iso:logDateToIso(e.date), min:logClockMin(e.jobStart || e.time) }, e))
-      .filter(e => nameKey(e.customer) === k && e.iso >= recFrom && e.iso <= recTo)
+      .filter(e => personKey(e.customer, am) === k && e.iso >= recFrom && e.iso <= recTo)
       .sort((a, b) => a.iso.localeCompare(b.iso) || (a.min ?? 9999) - (b.min ?? 9999));
     recState.busy = false;
   }).catch(e => { if (recState.key === key) { recState.busy = false; recState.err = (e && e.message) || 'Could not reach the LPP Log'; } })
@@ -8935,7 +8989,7 @@ function renderRecord() {
       ${catchAll ? '<p style="font-size:12px;color:var(--text-dim);margin:6px 0 0">"Bees" covers many homes, so a record is made for one address at a time.</p>' : ''}</div>` : ''}
     ${ready && !(catchAll && !recAddr && addrs.length) ? `
       ${rows.length ? `<div class="flex-row gap-6" style="margin-bottom:10px;flex-wrap:wrap"><button class="btn secondary sm" onclick="recPrint()">🖨️ Print</button><button class="btn primary sm" id="rec-share" onclick="recShare()" disabled>⏳ Making PDF…</button></div>
-      <p style="font-size:12px;color:var(--text-dim);margin-bottom:10px">Read it over before you send it. It shows the products and amounts just as they were logged.</p>` : ''}
+      <p style="font-size:12px;color:var(--text-dim);margin-bottom:10px">Read it over before you send it. It shows the products and amounts just as they were logged.${(o => o.length ? ' Some of these were logged under an earlier name: ' + o.map(escHtml).join(', ') + '.' : '')([...new Set(rows.map(e => String(e.customer || '').trim()).filter(n => nameKey(n) !== nameKey(recCust)))])}</p>` : ''}
       <div id="rec-out" style="overflow-x:auto">${recDocHtml(rows)}</div>` : ''}`;
   if (ready && rows.length) recPrep(); else recPdf = { key:null, blob:null, name:'' };
 }
@@ -9010,7 +9064,7 @@ function chkEntry(e) {   // [[kind, product]] for one entry, or null when no pes
   const extra = String(e.notes || '').split('|').slice(1).filter(t => !/gallons sprayed|dbh treated/i.test(t)).join(' ');
   if (recCatchAll(e.customer) && !/[a-z]{2,}/i.test(extra)) out.push(['name', '']);
   if (!String(e.siteAddress || '').trim() && !/\d+\s+\w+/.test(recCatchAll(e.customer) ? extra : '')) {
-    const c = STATE.customers.find(x => nameKey(x.Name || x.name) === nameKey(e.customer));
+    const c = STATE.customers.find(x => nameKey(x.Name || x.name) === personKey(e.customer));
     if (!c || !/\d/.test(c.Address || c.address || '')) out.push(['addr', '']);
   }
   return out;
@@ -9116,7 +9170,7 @@ function renderHistory() {
         return `<div class="card" style="padding:10px 12px">
           <div class="flex-between" style="gap:8px;align-items:flex-start">
             <div style="min-width:0">
-              <div style="font-weight:700;font-size:14px;cursor:pointer;text-decoration:underline;text-decoration-color:var(--border)" onclick="const c=STATE.customers.find(x=>nameKey(x.Name)===nameKey(${escHtml(JSON.stringify(e.customer))}));if(c){detailCustomerId=custIdStr(c);navigateTo('customers');detailCustomerId=custIdStr(c);renderCustomers();}">${escHtml(e.customer)}</div>
+              <div style="font-weight:700;font-size:14px;cursor:pointer;text-decoration:underline;text-decoration-color:var(--border)" onclick="const c=STATE.customers.find(x=>nameKey(x.Name)===personKey(${escHtml(JSON.stringify(e.customer))}));if(c){detailCustomerId=custIdStr(c);navigateTo('customers');detailCustomerId=custIdStr(c);renderCustomers();}">${escHtml(e.customer)}</div>
               <div style="font-size:12px;color:var(--text-dim)">${escHtml(e.service)}</div>
             </div>
             <div style="font-size:12px;font-family:var(--font-mono);color:var(--text-dim);white-space:nowrap">${escHtml(tm)}</div>
@@ -9246,7 +9300,7 @@ function saveCustomer(editId) {
     const oldContact = { phone:num(old.Phone || old.phone), email:num(old.Email || old.email), treeShrubCount:num(custTrees(old)), bareGroundSqft:num(custBare(old)) };
     const contactChanges = {}; Object.keys(contact).forEach(k => { if (oldContact[k] !== contact[k]) contactChanges[k] = contact[k]; });
     const contactChanged = Object.keys(contactChanges).length > 0;
-    if (name !== oldName && !confirm('Changing the name will disconnect "' + oldName + '" from their past LPP Log entries (the log finds customers by name). Change it anyway?')) { busy(false); return; }
+    if (name !== oldName && !confirm('Past treatments stay in the LPP Log under "' + oldName + '". FieldPro will keep showing them with this customer. Change the name?')) { busy(false); return; }
     let savedAddr = false, savedSq = false, savedContact = false;
     let p = Promise.resolve();
     if (addrChanged) p = p.then(() => lppPost({ action:'updateCustomerAddress', id:String(editId), ...addr })).then(() => { savedAddr = true; });
@@ -9254,6 +9308,7 @@ function saveCustomer(editId) {
     if (contactChanged) p = p.then(() => lppPost({ action:'updateCustomerContact', id:String(editId), ...contactChanges })).then(() => { savedContact = true; });
     p.then(() => {
       Object.assign(old, fields());
+      if (name !== oldName && nameKey(name) !== nameKey(oldName) && Object.values(TREATLOG.tabs).some(a => a.some(e => nameKey(e.c) === nameKey(oldName)))) akaAdd(editId, oldName);
       setCustNotes(editId, v('cf-notes'));
       saveState(); closeModal(); renderCurrentPage();
       if (addrChanged) relocate(old);
