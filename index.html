@@ -644,7 +644,10 @@ const DEFAULT_PROGRAMS = [
 
 // ══════════ UTILITIES ══════════
 const uid = () => Math.random().toString(36).slice(2,9) + Date.now().toString(36);
-const todayStr = () => new Date().toISOString().split('T')[0];
+// The phone's own date. It was the UTC date, which is already tomorrow after 7 PM (8 PM in summer).
+const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+// Pages that look back over a year start with last year's in January and February, before this year has any work in it.
+const lookBackYear = () => { const d = new Date(); return d.getFullYear() - (d.getMonth() < 2 ? 1 : 0); };
 // The year is read fresh each time: the home-screen app can stay open across New Year's.
 const thisYearNow = () => new Date().getFullYear();
 const windowToDate = (mmdd) => thisYearNow() + '-' + mmdd;
@@ -1354,7 +1357,7 @@ function renderCustomers() {
       const phone = c.Phone || c.phone || '';
       const cid = c.ID || c.customerId || '';
       const cpList = STATE.customerPrograms.filter(cp => cp.customerId === cid && !cp.kind);
-      const pending = cpList.reduce((s,cp) => s + cp.rounds.filter(r => r.status === 'pending').length, 0);
+      const pending = cpList.reduce((s,cp) => s + (cp.year && Number(cp.year) !== thisYearNow() ? 0 : cp.rounds.filter(r => r.status === 'pending').length), 0);
       return `
         <div class="card clickable" onclick="detailCustomerId='${cid}';renderCustomers()">
           <div class="flex-row gap-10">
@@ -1451,8 +1454,9 @@ function renderCustomerDetail(el) {
           </div>
         </div>
         ${cp.rounds.sort((a,b) => (a.windowStart||'').localeCompare(b.windowStart||'')).map((r,idx) => {
-          const over = r.status === 'pending' && isOverdue(r.windowEnd);
-          const due = r.status === 'pending' && isDue(r.windowStart, r.windowEnd);
+          const now = !cp.year || Number(cp.year) === thisYearNow();   // last year's rounds are not due again
+          const over = now && r.status === 'pending' && isOverdue(r.windowEnd);
+          const due = now && r.status === 'pending' && isDue(r.windowStart, r.windowEnd);
           return `
             <div class="flex-row gap-10" style="padding:7px 0;${idx > 0 ? 'border-top:1px solid var(--border)' : ''}">
               <div class="status-dot ${r.status === 'completed' ? 'status-completed' : r.status === 'skipped' ? 'status-skipped' : over ? 'status-overdue' : due ? 'status-due' : 'status-pending'}">
@@ -4061,8 +4065,10 @@ function renderSyncResults() {
 const LPP_LOG_API = 'https://script.google.com/macros/s/AKfycbxl5cWjUIxRvfbw3YBi9rKk_Q5bljH94ZvW3KqTxfNor8QCOb7w_QrjUMJpND8Bz4zA/exec';
 const TREATLOG_KEY = 'fieldpro_treatlog_v5';   // v2: entries carry sq ft, spray-mix gal, fertilizer lbs; v3: + the product the lbs are of; v4: + every product and amount (u), for the Costs page; v5: spray-mix-only gallons flagged, counts (stations, sachets) kept
 
-// Pest control: first week of each of these months (1-12).
-const PEST_MONTHS = [1,2,3,4,5,6,7,8,9,10,11,12];
+// Pest control: first week of each of these months (1-12). April to November: the Perimeter Pest program, the months set by
+// hand on customers in 2026, and no pest visit was logged from November 2026 to March. It was all 12 months, so every pest
+// customer came back as due on January 1. A customer's own months (the Months button) still win.
+const PEST_MONTHS = [4,5,6,7,8,9,10,11];
 const PEST_WEEK_END = 7;
 const BLANKET_GAP_DAYS = 30;   // 3-way label: broadcast passes at least 30 days apart
 const ROUND_GAP_DAYS = 28;     // Devon (Oct 3 2026): lawn treatments no less than 28 days apart
@@ -4494,16 +4500,17 @@ function schedPestDoneYear(cid) {
 function schedTogglePest(cid) { editPlan(cid, p => { p.noPest = !p.noPest; }); }
 const MON3 = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 function pestMonthsText(ms) {
-  if (!Array.isArray(ms) || !ms.length || ms.length === 12) return 'every month';
+  if (!Array.isArray(ms) || !ms.length) ms = PEST_MONTHS;
+  if (ms.length === 12) return 'every month';
   const a = ms.slice().sort((x, y) => x - y), run = a.every((m, k) => !k || m === a[k - 1] + 1);
   return run ? MON3[a[0] - 1] + '–' + MON3[a[a.length - 1] - 1] : a.map(m => MON3[m - 1]).join(', ');
 }
 function schedSetPestMonths(cid) {
   const cur = (getPlan(String(cid)) || {}).pestMonths;
-  const v = prompt('Pest control months: first and last month as numbers (4-11 = April to November).\nLeave empty for every month.', Array.isArray(cur) && cur.length ? Math.min(...cur) + '-' + Math.max(...cur) : '');
+  const v = prompt('Pest control months: first and last month as numbers (1-12 = every month).\nLeave empty for the usual April to November.', Array.isArray(cur) && cur.length ? Math.min(...cur) + '-' + Math.max(...cur) : '');
   if (v === null) return;
   const m = String(v).trim().match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
-  if (String(v).trim() && !m) { alert('Type it like 4-11'); return; }
+  if (String(v).trim() && !m) { alert('Type it like 4-11, or 1-12 for every month'); return; }
   editPlan(String(cid), p => {
     if (!m) { delete p.pestMonths; return; }
     const a = Math.max(1, Math.min(12, +m[1])), b = Math.max(1, Math.min(12, +m[2])), out = [];
@@ -7348,7 +7355,7 @@ function renderCosts() {
   const el = document.getElementById('page-costs'); if (!el) return;
   if (!TREATLOG.fetchedAt && !treatLogLoading && apiLoaded) refreshTreatLog();
   const thisYear = new Date().getFullYear();
-  if (!costYear) costYear = thisYear;
+  if (!costYear) costYear = lookBackYear();
   const years = [thisYear, thisYear - 1];
   const hasParts = Object.values(TREATLOG.tabs).some(a => a.some(e => e.u));
   const tabs = [['rounds','Cost by round'],['margin','Cost vs price'],['prices','Prices']];
@@ -7654,7 +7661,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2026-12-31-b';
+var APP_BUILD = '2027-01-01-a';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
@@ -8908,7 +8915,7 @@ function recDocHtml(rows) {
 }
 function renderRecord() {
   const el = document.getElementById('page-record'); if (!el) return;
-  const t = schedToday(); if (!recTo) recTo = t; if (!recFrom) recFrom = t.slice(0, 4) + '-01-01';
+  const t = schedToday(); if (!recTo) recTo = t; if (!recFrom) recFrom = lookBackYear() + '-01-01';
   const names = [...new Set(STATE.customers.map(c => c.Name || c.name).filter(Boolean).concat(['Bees']))].sort((a, b) => a.localeCompare(b));
   const rows = recShown(), addrs = recAddrs(), catchAll = recCatchAll(recCust), ready = !recState.busy && !recState.err && recState.rows;
   const pick = ready && addrs.length && (catchAll || addrs.length > 1);
@@ -9406,8 +9413,7 @@ function renderBuildRouteModal() {
   const uniqueSvcs = [...new Set(allItems.map(i => i.serviceType))];
   const uniqueRounds = [...new Set(items.map(i => i.name))].sort();
 
-  const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate()+1);
-  const tomorrowStr = document.getElementById('br-date')?.value || tomorrow.toISOString().split('T')[0];
+  const tomorrowStr = document.getElementById('br-date')?.value || addDays(schedToday(), 1);
 
   showModal('Build Route — Select Stops', `
     <div class="flex-row gap-10 mb-16" style="flex-wrap:wrap;align-items:flex-end">
@@ -10852,7 +10858,7 @@ function showPondReport(pondId) {
   showModal('Generate Report — ' + escHtml(p.name), `
     <p style="font-size:13px;color:var(--text-dim);margin-bottom:14px">Choose date range for the report:</p>
     <div class="grid-2">
-      <div class="input-group"><label>Start Date</label><input type="date" id="rpt-start" value="${thisYearNow()}-01-01"></div>
+      <div class="input-group"><label>Start Date</label><input type="date" id="rpt-start" value="${lookBackYear()}-01-01"></div>
       <div class="input-group"><label>End Date</label><input type="date" id="rpt-end" value="${todayStr()}"></div>
     </div>
     <div class="flex-row gap-6" style="justify-content:flex-end">
