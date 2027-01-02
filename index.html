@@ -432,7 +432,7 @@ a.btn{text-decoration:none}
     <button id="header-near-btn" class="header-sync-btn" onclick="showNearMe()" title="Which customer am I at?">📍</button>
     <button id="header-sync-btn" class="header-sync-btn" onclick="navigateTo('sync')" title="Sync settings &amp; status">🔄</button>
   </header>
-  <div class="offline-banner" id="offline-banner">⚠ Offline — using cached data</div>
+  <div class="offline-banner" id="offline-banner">⚠ No signal. Changes are kept on this phone and sent when it is back.</div>
   <div id="updBar" style="display:none;background:#9a6700;color:#fff;padding:10px 14px;font-size:14px;text-align:center">
     <span id="updTxt">A newer version is ready.</span> <button type="button" onclick="applyUpdate()" style="margin-left:8px;background:#fff;color:#9a6700;border:none;border-radius:6px;padding:6px 12px;font-weight:700">Update now</button>
   </div>
@@ -682,6 +682,7 @@ function svcColorClass(svc) {
 function escHtml(s) { const d = document.createElement('div'); d.textContent = s || ''; return d.innerHTML; }
 
 // ══════════ API LAYER (Same pattern as LPP) ══════════
+function giveUp(ms) { if (!window.AbortController) return undefined; const a = new AbortController(); setTimeout(() => a.abort(), ms); return a.signal; }
 function api(payload, onSuccess, onError) {
   if (!API_URL) {
     // No API configured — use localStorage only
@@ -691,7 +692,7 @@ function api(payload, onSuccess, onError) {
   fetch(API_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain' }, // Critical — no CORS preflight
-    body: JSON.stringify(payload)
+    body: JSON.stringify(payload), signal: giveUp(60000)   // a weak signal can leave a request hanging
   })
   .then(r => r.text())
   .then(t => {
@@ -703,9 +704,23 @@ function api(payload, onSuccess, onError) {
 }
 
 // ══════════ PERSISTENCE ══════════
-function saveToCache() {
-  try { localStorage.setItem(CACHE_KEY, JSON.stringify(STATE)); } catch(e) {}
+// The phone gives both apps 5 MB together. If it ever fills up, drop the oldest months of the LPP Log that are only copies of
+// the Sheet (they load again when opened) so new work always has room.
+function makeRoom() {
+  try {
+    var a = JSON.parse(localStorage.getItem('pda_a') || '[]'), copy = function (e) { return String(e.id).indexOf('sh_') === 0; }, mon = function (d) { var p = String(d.date).split('/'); return p[2] + '-' + p[0]; };
+    var old = a.filter(function (d) { return (d.entries || []).some(copy); }).map(mon).sort()[0];
+    if (!old) return false;
+    a.forEach(function (d) { if (mon(d) === old) d.entries = d.entries.filter(function (e) { return !copy(e); }); });
+    localStorage.setItem('pda_a', JSON.stringify(a.filter(function (d) { return (d.entries || []).length; })));
+    return true;
+  } catch (e) { return false; }
 }
+function store(k, v) {
+  for (var i = 0; i < 40; i++) { try { localStorage.setItem(k, v); return true; } catch (e) { if (!makeRoom()) return false; } }
+  return false;
+}
+function saveToCache() { return store(CACHE_KEY, JSON.stringify(STATE)); }
 
 function loadFromCache() {
   try {
@@ -748,34 +763,57 @@ function loadAll() {
 
   // Then try API
   eqLogFetch();
+  pullFromSheet();
+}
+
+// Reads everything from the sheet. Changes this phone made but never got to send (no signal, or the app was closed too soon) are
+// kept and sent now: before Jan 2 2027 the sheet's copy simply replaced them. Tries again by itself until it gets through.
+let pullBusy = false, pullTimer = null;
+const showOffline = on => { const b = document.getElementById('offline-banner'); if (b) b.classList.toggle('show', !!on); };
+// redraw the page, but never under somebody's fingers while they are typing
+function renderWhenIdle() {
+  const a = document.activeElement;
+  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && document.getElementById('modal-container') && !document.getElementById('modal-container').contains(a)) { setTimeout(renderWhenIdle, 3000); return; }
+  renderCurrentPage();
+}
+function pullFromSheet(again) {
+  if (pullBusy) return;
+  pullBusy = true; clearTimeout(pullTimer);
   api({ action: 'fpGetAll' },
     function(d) {
+      pullBusy = false;
+      let waiting = 0;
+      if (SYNC_BASE) SAVE_KEYS.forEach(k => {
+        if (!Array.isArray(d[k]) || (k === 'programs' && !d[k].length)) return;
+        const m = mergeCollection(STATE[k], d[k], SYNC_BASE[k]);
+        if (m.localChanges) { waiting += m.localChanges; STATE[k] = m.list; }
+        else STATE[k] = d[k];
+      });
+      const sheetCopy = d;
       // Merge customers from shared Customers tab
       if (d.customers) STATE.customers = d.customers;
       // Services from existing Services tab (JSON blob with product definitions)
       if (d.services) STATE.services = d.services;
       // FieldPro-specific data
-      if (d.programs && d.programs.length) STATE.programs = d.programs;
-      if (d.customerPrograms) STATE.customerPrograms = d.customerPrograms;
-      if (d.routes) STATE.routes = d.routes;
-      if (d.products) STATE.products = d.products;
-      if (d.ponds) STATE.ponds = d.ponds;
-      if (d.pondVisits) STATE.pondVisits = d.pondVisits;
-      if (d.lawnVisits) STATE.lawnVisits = d.lawnVisits;
-      if (d.phcVisits) STATE.phcVisits = d.phcVisits;
-      if (d.soilSamples) STATE.soilSamples = d.soilSamples;
-      if (d.baitStations) STATE.baitStations = d.baitStations;
-      setSyncBase(STATE);   // what this app last got from the sheet: saves only send changes made since
+      if (!SYNC_BASE) SAVE_KEYS.forEach(k => { if (d[k] && (k !== 'programs' || d[k].length)) STATE[k] = d[k]; });
+      // what this app last got from the sheet: saves only send changes made since
+      const base = {}; SAVE_KEYS.forEach(k => { base[k] = Array.isArray(sheetCopy[k]) ? sheetCopy[k] : STATE[k]; });
+      setSyncBase(base);
       apiLoaded = true;
       applyGeoToCustomers();
       saveToCache();
-      renderCurrentPage();
-      document.getElementById('offline-banner').classList.remove('show');
+      if (again) renderWhenIdle(); else renderCurrentPage();
+      showOffline(false);
+      if (waiting) { console.log('Sending ' + waiting + ' change(s) kept from last time'); clearTimeout(saveTimer); saveTimer = setTimeout(syncWithSheet, 300); }
+      if (again) { eqLogFetch(); refreshTreatLog(); }
       console.log('FieldPro loaded:', STATE.customers.length, 'customers,', Object.keys(STATE.services || {}).length, 'services');
     },
     function(err) {
+      pullBusy = false;
       console.log('Using cached data:', err);
-      document.getElementById('offline-banner').classList.add('show');
+      if (/unauthorized|too_many_attempts/.test(String(err))) return;   // the password box handles these
+      showOffline(true);
+      pullTimer = setTimeout(() => pullFromSheet(true), 20000);
     }
   );
 }
@@ -791,7 +829,7 @@ let SYNC_BASE = null;
 function setSyncBase(src) {
   SYNC_BASE = {};
   SAVE_KEYS.forEach(k => { const m = {}; (src[k] || []).forEach(r => { if (r && r.id != null) m[r.id] = JSON.stringify(r); }); SYNC_BASE[k] = m; });
-  try { localStorage.setItem(SYNC_BASE_KEY, JSON.stringify(SYNC_BASE)); } catch(e) {}
+  store(SYNC_BASE_KEY, JSON.stringify(SYNC_BASE));
 }
 function loadSyncBase() { try { SYNC_BASE = JSON.parse(localStorage.getItem(SYNC_BASE_KEY) || 'null'); } catch(e) { SYNC_BASE = null; } }
 // three-way merge of one collection: this app's changes since the base win, everything else comes from the sheet
@@ -817,7 +855,7 @@ function mergeCollection(local, server, base) {
 let saveTimer = null, saveBusy = false, saveAgain = false;
 function saveState() {
   syncGeoFromCustomers();
-  saveToCache();
+  if (!saveToCache()) console.warn('This phone is out of room for a local copy.');
   if (!apiLoaded && !SYNC_BASE) { console.warn('Not saving: nothing has been loaded from the sheet yet.'); return; }
   clearTimeout(saveTimer); saveTimer = setTimeout(syncWithSheet, 1200);   // a burst of clicks is one save
 }
@@ -825,8 +863,11 @@ function apiP(payload) { return new Promise((res, rej) => api(payload, res, rej)
 function syncWithSheet() {
   if (saveBusy) { saveAgain = true; return Promise.resolve(); }
   if (!SYNC_BASE) return Promise.resolve();
+  if (!apiLoaded) { pullFromSheet(true); return Promise.resolve(); }   // read first; whatever is waiting is sent right after
   saveBusy = true;
+  const began = Date.now();
   return apiP({ action:'fpGetAll' }).then(d => {
+    if (Date.now() - began > 75000) throw new Error('the phone slept in the middle of a save');   // that copy may be old by now: read it again
     const merged = {}; let changes = 0, differs = false;
     SAVE_KEYS.forEach(k => {
       const m = mergeCollection(STATE[k], d[k], SYNC_BASE[k]);
@@ -839,17 +880,21 @@ function syncWithSheet() {
       setSyncBase(merged); applyGeoToCustomers(); saveToCache();
       if (differs) renderCurrentPage();   // another device changed something: show it
     };
-    if (!changes) { done(); return; }
-    return apiP({ action:'fpSaveAll', data:merged }).then(done);
+    if (!changes) { done(); showOffline(false); return; }
+    return apiP({ action:'fpSaveAll', data:merged }).then(() => { done(); showOffline(false); });
   }).catch(err => {
     console.warn('Save to the sheet failed, will retry:', err);
-    clearTimeout(saveTimer); saveTimer = setTimeout(syncWithSheet, 60000);
+    if (/unauthorized|too_many_attempts/.test(String(err))) return;
+    showOffline(true);
+    clearTimeout(saveTimer); saveTimer = setTimeout(syncWithSheet, 30000);
   }).then(() => { saveBusy = false; if (saveAgain) { saveAgain = false; syncWithSheet(); } });
 }
 // coming back to the app after a while: pick up what other devices saved (and send anything still waiting)
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && SYNC_BASE && apiLoaded) syncWithSheet();
+  if (document.visibilityState !== 'visible') return;
+  if (!apiLoaded) pullFromSheet(true); else if (SYNC_BASE) syncWithSheet();
 });
+window.addEventListener('online', () => { if (!apiLoaded) pullFromSheet(true); else { syncWithSheet(); eqLogFlush(); } });
 
 // ══════════ NAVIGATION ══════════
 // Primary nav — what you reach for every day
@@ -7715,7 +7760,7 @@ function costSaveImport() {
 // ══════════ VERSION CHECK ══════════
 // Is a newer copy of this page on the server than the one this phone is running? Checked on open, when the app comes back to the front, and every 20 minutes.
 // Bump APP_BUILD whenever the page is changed.
-var APP_BUILD = '2027-01-01-b';
+var APP_BUILD = '2027-01-02-a';
 setTimeout(() => { const v = document.getElementById('appVer'); if (v) v.textContent = 'v' + APP_BUILD; }, 0);
 function checkForUpdate() {
   try {
@@ -7733,6 +7778,13 @@ function applyUpdate() { location.replace(location.pathname + '?u=' + Date.now()
 setTimeout(checkForUpdate, 4000);
 setInterval(checkForUpdate, 20 * 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(); });
+
+// ══════════ OPENS WITH NO SIGNAL ══════════
+// sw.js keeps a copy of this page on the phone. The LPP Log's copy is saved from here too, so its buttons work with no signal.
+if ('serviceWorker' in navigator) window.addEventListener('load', function () {
+  navigator.serviceWorker.register('sw.js').catch(function () {});
+  if (/^\/fieldpro\//.test(location.pathname)) navigator.serviceWorker.register('/lpp-log/sw.js', { scope: '/lpp-log/' }).catch(function () {});
+});
 
 // ══════════ TREES & PLANTS (saved per customer) ══════════
 // Trees treated one at a time (root-zone spikes, trunk injections, imidacloprid drenches, lanternfly on maples and grapevines)
